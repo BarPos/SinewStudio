@@ -30,8 +30,8 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [x] Plots history: back and forward through the last 50 charts, Save PNG
 - [x] Linux reports: WPE in the pane, else a separate window
 - [x] Smoke test checks the language server, format on save and errors as you type
-- [ ] Cancelling a run with Esc (needs cancellation in the Sinew engine first)
-- [ ] Console output streamed while a run is going
+- [x] Cancelling a run with Esc or the Stop button (engine support in BarPos/Sinew#31)
+- [x] Console output shown while a run is going
 - [ ] Gate: run a line and see a chart in under a second
 
 ## M0 checklist

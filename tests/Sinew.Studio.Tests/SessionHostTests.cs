@@ -74,4 +74,35 @@ public sealed class SessionHostTests : IDisposable
         Assert.Equal(2, outcome.Columns);
         Assert.Null(outcome.Png);
     }
+
+    [Fact]
+    public async Task Passes_printed_text_on_while_the_run_goes()
+    {
+        using var session = new SessionHost(_folder);
+        var streamed = new System.Text.StringBuilder();
+        session.OutputWritten += text => { lock (streamed) { streamed.Append(text); } };
+
+        RunOutcome outcome = await session.RunAsync("print(\"one\")\nprint(\"two\")\n3", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(outcome.Success);
+        Assert.Equal("one\ntwo", streamed.ToString().Trim().Replace("\r\n", "\n"));
+        Assert.Equal(streamed.ToString(), outcome.Output);
+        Assert.Equal("3", outcome.Display?.Trim());
+    }
+
+    [Fact]
+    public async Task Cancelling_stops_the_run_and_keeps_earlier_bindings()
+    {
+        using var session = new SessionHost(_folder);
+        using var cancel = new CancellationTokenSource();
+        session.OutputWritten += _ => cancel.Cancel();
+
+        RunOutcome outcome = await session.RunAsync("kept = 1\nprint(\"stop here\")\nskipped = 2", cancellationToken: cancel.Token);
+
+        Assert.True(outcome.Cancelled);
+        Assert.Equal(SessionHost.CancelledMessage, outcome.Error);
+        RunOutcome after = await session.RunAsync("kept", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("1", after.Display?.Trim());
+        Assert.False((await session.RunAsync("skipped", cancellationToken: TestContext.Current.CancellationToken)).Success);
+    }
 }

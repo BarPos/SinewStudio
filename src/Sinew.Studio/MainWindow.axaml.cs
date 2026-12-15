@@ -48,6 +48,7 @@ public sealed partial class MainWindow : Window
     private string? _file;
     private bool _dirty;
     private string _status = "Ready";
+    private CancellationTokenSource? _runCancel;
 
     // The parameterless constructor is for the Avalonia previewer.
     public MainWindow()
@@ -88,6 +89,7 @@ public sealed partial class MainWindow : Window
 
         _console = new ConsoleView();
         _console.Submitted += async (_, code) => await RunAsync(code);
+        _session.OutputWritten += _console.WriteOutput;
         _plots = new PlotsView();
         _reports = new ReportsView();
 
@@ -201,6 +203,7 @@ public sealed partial class MainWindow : Window
         OpenButton.Click += async (_, _) => await OpenAsync();
         SaveButton.Click += async (_, _) => await SaveAsync(saveAs: false);
         FormatButton.Click += async (_, _) => await FormatAsync();
+        StopButton.Click += (_, _) => CancelRun();
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
         SetStatus("Ready");
         UpdateTitle();
@@ -345,7 +348,11 @@ public sealed partial class MainWindow : Window
     private async void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         bool command = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
-        if (command && e.Key == Key.O)
+        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && CancelRun())
+        {
+            e.Handled = true;
+        }
+        else if (command && e.Key == Key.O)
         {
             e.Handled = true;
             await OpenAsync();
@@ -378,9 +385,31 @@ public sealed partial class MainWindow : Window
     /// <summary>Runs code in the console session and shows what it produced in the panes.</summary>
     internal async Task<RunOutcome> RunAsync(string code)
     {
-        SetStatus("Running…");
-        RunOutcome outcome = await _session.RunAsync(code);
-        _console.Append(outcome);
+        using var cancel = new CancellationTokenSource();
+        _runCancel = cancel;
+        StopButton.IsEnabled = true;
+        SetStatus("Running… (Esc stops it)");
+        _console.BeginRun(code);
+        RunOutcome outcome;
+        try
+        {
+            outcome = await _session.RunAsync(code, cancellationToken: cancel.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled while waiting for an earlier run to finish.
+            outcome = new RunOutcome(code, "", null, SessionHost.CancelledMessage, null, null, null, null) { Cancelled = true };
+        }
+        finally
+        {
+            if (_runCancel == cancel)
+            {
+                _runCancel = null;
+                StopButton.IsEnabled = false;
+            }
+        }
+
+        _console.EndRun(outcome);
         if (outcome.Png is not null)
         {
             _plots.Show(outcome.Png);
@@ -392,8 +421,21 @@ public sealed partial class MainWindow : Window
             _reports.Show(outcome.Html);
         }
 
-        SetStatus(outcome.Success ? "Ready" : "The last run stopped with an error");
+        SetStatus(outcome.Cancelled ? "Stopped" : outcome.Success ? "Ready" : "The last run stopped with an error");
         return outcome;
+    }
+
+    /// <summary>Stops the run in progress, if there is one. Esc and the Stop button do this.</summary>
+    internal bool CancelRun()
+    {
+        if (_runCancel is not { IsCancellationRequested: false } cancel)
+        {
+            return false;
+        }
+
+        cancel.Cancel();
+        SetStatus("Stopping…");
+        return true;
     }
 
     /// <summary>Brings the Reports pane to the front, so its web view is created.</summary>

@@ -13,6 +13,7 @@ It runs on the six platforms Sinew ships for: Windows x64 and Arm64, macOS on Ap
 - **Ctrl+O** opens a `.snw` file, **Ctrl+S** saves it (formatted), **Ctrl+Shift+S** saves it under another name.
 - A console session that keeps its bindings between runs, like the Sinew REPL.
 - **Ctrl+Enter** (**Cmd+Enter** on macOS) runs the line or the selection; **Ctrl+Shift+Enter** runs the whole file.
+- What a run prints shows in the console as it happens. **Esc** or **Stop** stops a long run before its next statement; bindings made before that stay.
 - Charts appear in the Plots pane, drawn by Sinew's own renderer, with back and forward through the last 50 and Save PNG.
 - Reports and charts as HTML in the Reports pane, through the system web view.
 - Panes can be moved, tabbed, pinned and floated.

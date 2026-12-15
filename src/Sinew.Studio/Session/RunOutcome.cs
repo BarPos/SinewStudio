@@ -20,4 +20,7 @@ internal sealed record RunOutcome(
     int? Columns)
 {
     public bool Success => Error is null;
+
+    /// <summary>Whether the run was cancelled before it finished.</summary>
+    public bool Cancelled { get; init; }
 }
