@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
     private readonly PlotsView _plots;
     private readonly ReportsView _reports;
     private readonly Tool _plotsTool;
+    private readonly Tool _reportsTool;
     private readonly ToolDock _outputDock;
 
     // The parameterless constructor is for the Avalonia previewer.
@@ -138,13 +139,13 @@ public sealed partial class MainWindow : Window
         };
 
         _plotsTool = new Tool { Id = "Plots", Title = "Plots", Content = _plots, CanClose = false };
-        var reportsTool = new Tool { Id = "Reports", Title = "Reports", Content = _reports, CanClose = false };
+        _reportsTool = new Tool { Id = "Reports", Title = "Reports", Content = _reports, CanClose = false };
         _outputDock = new ToolDock
         {
             Id = "OutputDock",
             Alignment = Alignment.Right,
             Proportion = 0.6,
-            VisibleDockables = factory.CreateList<IDockable>(_plotsTool, reportsTool),
+            VisibleDockables = factory.CreateList<IDockable>(_plotsTool, _reportsTool),
             ActiveDockable = _plotsTool,
         };
 
@@ -219,6 +220,13 @@ public sealed partial class MainWindow : Window
 
         SetStatus(outcome.Success ? "Ready" : "The last run stopped with an error");
         return outcome;
+    }
+
+    /// <summary>Brings the Reports pane to the front, so its web view is created.</summary>
+    internal void ShowReportsPane()
+    {
+        _outputDock.ActiveDockable = _reportsTool;
+        _reports.EnsureWebView();
     }
 
     private async Task RunLineAsync()
