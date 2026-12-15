@@ -26,6 +26,16 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
+  <!--
+    The Sinew release that Studio is built against: the engine package (its numeric part) and the
+    sinew binary bundled next to Studio for the language server, sinew fmt and sinew test.
+    Bump this one line to move Studio to a new Sinew.
+  -->
+  <PropertyGroup>
+    <SinewRelease>2026.12.15.9.d0cfa6f</SinewRelease>
+    <SinewRuntimeVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(SinewRelease)', '\.[0-9a-f]+$', ''))</SinewRuntimeVersion>
+  </PropertyGroup>
+
   <PropertyGroup>
     <Authors>BarPos</Authors>
     <Company>BarPos</Company>

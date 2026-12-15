@@ -1,0 +1,307 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Threading;
+using AvaloniaEdit;
+using AvaloniaEdit.CodeCompletion;
+using AvaloniaEdit.Document;
+using Sinew.Studio.Lsp;
+
+namespace Sinew.Studio.Editor;
+
+/// <summary>
+/// Connects the editor to <c>sinew lsp</c>: it sends the text as it changes, underlines the problems the
+/// server reports, shows completion as you type (or on Ctrl+Space), hover text, and formats on request.
+/// </summary>
+internal sealed class LanguageFeatures : IAsyncDisposable
+{
+    private readonly TextEditor _editor;
+    private readonly DiagnosticRenderer _renderer = new();
+    private readonly DispatcherTimer _changeTimer;
+    private LanguageClient? _client;
+    private CompletionWindow? _completion;
+    private string _uri;
+    private int _completionRequest;
+
+    public LanguageFeatures(TextEditor editor, string uri)
+    {
+        _editor = editor;
+        _uri = uri;
+        _editor.TextArea.TextView.BackgroundRenderers.Add(_renderer);
+        _changeTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, async (_, _) => await FlushChangesAsync());
+        _editor.Document.TextChanged += (_, _) =>
+        {
+            _changeTimer.Stop();
+            _changeTimer.Start();
+        };
+        _editor.TextArea.TextEntered += OnTextEntered;
+        _editor.TextArea.TextView.PointerHover += OnPointerHover;
+        _editor.TextArea.TextView.PointerHoverStopped += (_, _) => ToolTip.SetIsOpen(_editor, false);
+        _editor.AddHandler(InputElement.KeyDownEvent, OnKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+    }
+
+    /// <summary>Raised on the UI thread when the problems in the file change.</summary>
+    public event Action? DiagnosticsChanged;
+
+    public IReadOnlyList<EditorDiagnostic> Diagnostics => _renderer.Diagnostics;
+
+    public bool IsConnected => _client is { IsRunning: true };
+
+    public string? ServerVersion => _client?.ServerVersion;
+
+    /// <summary>Why the language server is not running, when it is not.</summary>
+    public string Status { get; private set; } = "starting";
+
+    /// <summary>Starts the language server, if sinew can be found. Studio works without it.</summary>
+    public async Task StartAsync(string rootPath)
+    {
+        string? sinew = SinewLocator.Find();
+        if (sinew is null)
+        {
+            Status = $"sinew was not found next to Studio or on the PATH (set {SinewLocator.Variable} to its path)";
+            return;
+        }
+
+        try
+        {
+            _client = await LanguageClient.StartAsync(sinew, rootPath);
+            _client.DiagnosticsPublished += OnDiagnostics;
+            await _client.OpenAsync(_uri, _editor.Text);
+            Status = $"sinew lsp {_client.ServerVersion}";
+        }
+        catch (Exception ex) when (ex is IOException or LspException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            _client = null;
+            Status = $"the language server did not start: {ex.Message}";
+        }
+    }
+
+    /// <summary>Tells the server the file now lives at <paramref name="uri"/> (after Save as or Open).</summary>
+    public async Task ReopenAsync(string uri)
+    {
+        string old = _uri;
+        _uri = uri;
+        if (_client is { IsRunning: true } client)
+        {
+            await Quietly(async () =>
+            {
+                await client.CloseAsync(old);
+                await client.OpenAsync(uri, _editor.Text);
+            });
+        }
+    }
+
+    public async Task SavedAsync()
+    {
+        if (_client is { IsRunning: true } client)
+        {
+            await Quietly(() => client.SaveAsync(_uri, _editor.Text));
+        }
+    }
+
+    /// <summary>Formats the whole file with <c>sinew fmt</c>'s rules. Returns false when nothing changed.</summary>
+    public async Task<bool> FormatAsync()
+    {
+        if (_client is not { IsRunning: true } client)
+        {
+            return false;
+        }
+
+        await FlushChangesAsync();
+        IReadOnlyList<LspTextEdit> edits = [];
+        await Quietly(async () => edits = await client.FormatAsync(_uri));
+        if (edits.Count == 0)
+        {
+            return false;
+        }
+
+        string text = _editor.Text;
+        int caret = _editor.CaretOffset;
+        _editor.Document.BeginUpdate();
+        try
+        {
+            foreach (var edit in edits.OrderByDescending(e => TextPositions.OffsetOf(text, e.Range.Start)))
+            {
+                int start = TextPositions.OffsetOf(text, edit.Range.Start);
+                int end = TextPositions.OffsetOf(text, edit.Range.End);
+                _editor.Document.Replace(start, end - start, edit.NewText);
+            }
+        }
+        finally
+        {
+            _editor.Document.EndUpdate();
+        }
+
+        _editor.CaretOffset = Math.Min(caret, _editor.Document.TextLength);
+        return true;
+    }
+
+    /// <summary>Sends the latest text now instead of waiting for typing to pause.</summary>
+    public async Task FlushChangesAsync()
+    {
+        _changeTimer.Stop();
+        if (_client is { IsRunning: true } client)
+        {
+            try
+            {
+                await client.ChangeAsync(_uri, _editor.Text);
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+                // The server stopped; the editor keeps working without it.
+                Status = "the language server stopped";
+            }
+        }
+    }
+
+    private void OnDiagnostics(string uri, IReadOnlyList<LspDiagnostic> diagnostics)
+    {
+        if (uri != _uri)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            string text = _editor.Text;
+            _renderer.Diagnostics = diagnostics
+                .Select(d =>
+                {
+                    int start = TextPositions.OffsetOf(text, d.Range.Start);
+                    int end = TextPositions.OffsetOf(text, d.Range.End);
+                    return new EditorDiagnostic(start, Math.Max(end - start, 1), d.Severity == LspSeverity.Error, d.Message);
+                })
+                .Where(d => d.Start <= text.Length)
+                .ToList();
+            _editor.TextArea.TextView.InvalidateLayer(_renderer.Layer);
+            DiagnosticsChanged?.Invoke();
+        });
+    }
+
+    private async void OnTextEntered(object? sender, TextInputEventArgs e)
+    {
+        if (_completion is not null || e.Text is not { Length: 1 } typed)
+        {
+            return;
+        }
+
+        char c = typed[0];
+        if (c is '.' or '|' || (char.IsLetter(c) && WordBeforeCaret().Length == 1))
+        {
+            await ShowCompletionAsync();
+        }
+    }
+
+    private async void OnKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            e.Handled = true;
+            await ShowCompletionAsync();
+        }
+    }
+
+    private async Task ShowCompletionAsync()
+    {
+        if (_client is not { IsRunning: true } client)
+        {
+            return;
+        }
+
+        int request = ++_completionRequest;
+        await FlushChangesAsync();
+        var position = TextPositions.PositionOf(_editor.Text, _editor.CaretOffset);
+        IReadOnlyList<LspCompletion> items;
+        try
+        {
+            items = await client.CompleteAsync(_uri, position);
+        }
+        catch (Exception ex) when (ex is IOException or LspException or OperationCanceledException)
+        {
+            return;
+        }
+
+        if (request != _completionRequest || items.Count == 0 || _completion is not null)
+        {
+            return;
+        }
+
+        var window = new CompletionWindow(_editor.TextArea);
+        window.StartOffset = _editor.CaretOffset - WordBeforeCaret().Length;
+        var ordered = items.OrderBy(i => i.SortText, StringComparer.Ordinal).ToList();
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            window.CompletionList.CompletionData.Add(new CompletionItem(ordered[i], ordered.Count - i));
+        }
+
+        window.Closed += (_, _) => _completion = null;
+        _completion = window;
+        window.Show();
+        if (WordBeforeCaret() is { Length: > 0 } word)
+        {
+            window.CompletionList.SelectItem(word);
+        }
+    }
+
+    private string WordBeforeCaret()
+    {
+        int end = _editor.CaretOffset;
+        int start = end;
+        while (start > 0 && (char.IsLetterOrDigit(_editor.Document.GetCharAt(start - 1)) || _editor.Document.GetCharAt(start - 1) == '_'))
+        {
+            start--;
+        }
+
+        return _editor.Document.GetText(start, end - start);
+    }
+
+    private async void OnPointerHover(object? sender, PointerEventArgs e)
+    {
+        var position = _editor.TextArea.TextView.GetPositionFloor(e.GetPosition(_editor.TextArea.TextView) + _editor.TextArea.TextView.ScrollOffset);
+        if (position is null)
+        {
+            return;
+        }
+
+        int offset = _editor.Document.GetOffset(position.Value.Location);
+        string? tip = _renderer.At(offset)?.Message;
+        if (tip is null && _client is { IsRunning: true } client)
+        {
+            try
+            {
+                tip = await client.HoverAsync(_uri, TextPositions.PositionOf(_editor.Text, offset));
+            }
+            catch (Exception ex) when (ex is IOException or LspException or OperationCanceledException)
+            {
+                tip = null;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(tip))
+        {
+            ToolTip.SetTip(_editor, tip);
+            ToolTip.SetIsOpen(_editor, true);
+        }
+    }
+
+    /// <summary>Runs a request to the server; if the server fails or has stopped, the editor carries on without it.</summary>
+    private async Task Quietly(Func<Task> request)
+    {
+        try
+        {
+            await request();
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or LspException or OperationCanceledException)
+        {
+            Status = $"the language server failed: {ex.Message}";
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _changeTimer.Stop();
+        if (_client is not null)
+        {
+            await _client.DisposeAsync();
+        }
+    }
+}

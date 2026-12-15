@@ -2,6 +2,8 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using AvaloniaEdit;
 using AvaloniaEdit.TextMate;
 using Dock.Model.Avalonia;
@@ -41,6 +43,11 @@ public sealed partial class MainWindow : Window
     private readonly Tool _plotsTool;
     private readonly Tool _reportsTool;
     private readonly ToolDock _outputDock;
+    private readonly Document _editorDocument;
+    private readonly LanguageFeatures _language;
+    private string? _file;
+    private bool _dirty;
+    private string _status = "Ready";
 
     // The parameterless constructor is for the Avalonia previewer.
     public MainWindow()
@@ -53,6 +60,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
 
         string? file = options.File is null ? null : Path.GetFullPath(options.File);
+        _file = file;
         _session = new SessionHost(file is null ? null : Path.GetDirectoryName(file));
 
         _editor = new TextEditor
@@ -67,6 +75,16 @@ public sealed partial class MainWindow : Window
         _textMate = _editor.InstallTextMate(new SinewRegistryOptions(ThemeName.LightPlus));
         _textMate.SetGrammar(SinewRegistryOptions.ScopeName);
         _editor.AddHandler(KeyDownEvent, OnEditorKeyDown, RoutingStrategies.Tunnel);
+        _editor.Document.TextChanged += (_, _) =>
+        {
+            if (!_dirty)
+            {
+                _dirty = true;
+                UpdateTitle();
+            }
+        };
+        _language = new LanguageFeatures(_editor, DocumentUri(file));
+        _language.DiagnosticsChanged += () => SetStatus(_status);
 
         _console = new ConsoleView();
         _console.Submitted += async (_, code) => await RunAsync(code);
@@ -74,7 +92,7 @@ public sealed partial class MainWindow : Window
         _reports = new ReportsView();
 
         var factory = new Factory();
-        var editorDocument = new Document
+        var editorDocument = _editorDocument = new Document
         {
             Id = "Editor",
             Title = file is null ? "untitled.snw" : Path.GetFileName(file),
@@ -180,12 +198,168 @@ public sealed partial class MainWindow : Window
 
         RunLineButton.Click += async (_, _) => await RunLineAsync();
         RunFileButton.Click += async (_, _) => await RunAsync(_editor.Text);
+        OpenButton.Click += async (_, _) => await OpenAsync();
+        SaveButton.Click += async (_, _) => await SaveAsync(saveAs: false);
+        FormatButton.Click += async (_, _) => await FormatAsync();
+        AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
         SetStatus("Ready");
-        Closed += (_, _) =>
+        UpdateTitle();
+        Opened += async (_, _) => await StartLanguageServerAsync();
+        Closed += async (_, _) =>
         {
             _textMate.Dispose();
             _session.Dispose();
+            await _language.DisposeAsync();
         };
+    }
+
+    /// <summary>Finishes when the language server has started, or has failed to start.</summary>
+    internal Task LanguageServerStarted { get; private set; } = Task.CompletedTask;
+
+    internal LanguageFeatures Language => _language;
+
+    private Task StartLanguageServerAsync()
+    {
+        string root = _file is null ? Environment.CurrentDirectory : Path.GetDirectoryName(_file)!;
+        LanguageServerStarted = StartAndReport();
+        return LanguageServerStarted;
+
+        async Task StartAndReport()
+        {
+            await _language.StartAsync(root);
+            SetStatus(_status);
+        }
+    }
+
+    private static string DocumentUri(string? file)
+        => file is null ? "untitled:untitled.snw" : new Uri(file).AbsoluteUri;
+
+    private void UpdateTitle()
+    {
+        string name = _file is null ? "untitled.snw" : Path.GetFileName(_file);
+        _editorDocument.Title = _dirty ? name + " •" : name;
+        Title = $"{name}{(_dirty ? " •" : "")} - Sinew Studio";
+    }
+
+    private async Task OpenAsync()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Open a Sinew file",
+            AllowMultiple = false,
+            FileTypeFilter = [SinewFiles, FilePickerFileTypes.All],
+        });
+        if (files is not [var picked] || picked.TryGetLocalPath() is not { } path)
+        {
+            return;
+        }
+
+        try
+        {
+            await OpenFileAsync(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SetStatus($"Could not open {path}: {ex.Message}");
+        }
+    }
+
+    /// <summary>Shows <paramref name="path"/> in the editor in place of the current file.</summary>
+    internal async Task OpenFileAsync(string path)
+    {
+        _file = Path.GetFullPath(path);
+        _editor.Text = await File.ReadAllTextAsync(_file);
+        _editor.CaretOffset = 0;
+        _dirty = false;
+        UpdateTitle();
+        await _language.ReopenAsync(DocumentUri(_file));
+        SetStatus($"Opened {_file}");
+    }
+
+    private async Task SaveAsync(bool saveAs)
+    {
+        string? path = _file;
+        if (path is null || saveAs)
+        {
+            var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Save the Sinew file",
+                SuggestedFileName = _file is null ? "untitled.snw" : Path.GetFileName(_file),
+                DefaultExtension = "snw",
+                FileTypeChoices = [SinewFiles],
+                ShowOverwritePrompt = true,
+            });
+            path = picked?.TryGetLocalPath();
+            if (path is null)
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            await SaveFileAsync(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SetStatus($"Could not save {path}: {ex.Message}");
+        }
+    }
+
+    /// <summary>Formats the file (when the language server runs), then writes it to <paramref name="path"/>.</summary>
+    internal async Task SaveFileAsync(string path)
+    {
+        path = Path.GetFullPath(path);
+        await _language.FormatAsync();
+        await File.WriteAllTextAsync(path, _editor.Text);
+        bool moved = path != _file;
+        _file = path;
+        _dirty = false;
+        UpdateTitle();
+        if (moved)
+        {
+            await _language.ReopenAsync(DocumentUri(path));
+        }
+
+        await _language.SavedAsync();
+        SetStatus($"Saved {path}");
+    }
+
+    private async Task FormatAsync()
+    {
+        if (!_language.IsConnected)
+        {
+            SetStatus("Format needs the language server: " + _language.Status);
+            return;
+        }
+
+        SetStatus(await _language.FormatAsync() ? "Formatted" : "Already formatted");
+    }
+
+    private static readonly FilePickerFileType SinewFiles = new("Sinew scripts")
+    {
+        Patterns = ["*.snw"],
+        MimeTypes = ["text/plain"],
+    };
+
+    private async void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        bool command = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        if (command && e.Key == Key.O)
+        {
+            e.Handled = true;
+            await OpenAsync();
+        }
+        else if (command && e.Key == Key.S)
+        {
+            e.Handled = true;
+            await SaveAsync(saveAs: e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        }
+        else if (e.Key == Key.F && e.KeyModifiers.HasFlag(KeyModifiers.Shift) && e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+        {
+            e.Handled = true;
+            await FormatAsync();
+        }
     }
 
     /// <summary>The dock layout, for the smoke test.</summary>
@@ -270,7 +444,24 @@ public sealed partial class MainWindow : Window
     }
 
     private void SetStatus(string text)
-        => StatusText.Text = $"{text}  ·  Sinew Studio {StudioInfo.Version}  ·  Sinew engine {StudioInfo.EngineVersion}";
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => SetStatus(text));
+            return;
+        }
+
+        _status = text;
+        int errors = _language.Diagnostics.Count(d => d.IsError);
+        int warnings = _language.Diagnostics.Count - errors;
+        string problems = _language.IsConnected
+            ? $"{Plural(errors, "error")}, {Plural(warnings, "warning")}"
+            : "no language server";
+        StatusText.Text = $"{text}  ·  {problems}  ·  Sinew Studio {StudioInfo.Version}  ·  Sinew engine {StudioInfo.EngineVersion}";
+        ToolTip.SetTip(StatusText, "Language server: " + _language.Status);
+    }
+
+    private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 
     private static TextBlock Placeholder(string text) => new()
     {

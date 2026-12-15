@@ -1,18 +1,51 @@
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
 
 namespace Sinew.Studio.Views;
 
-/// <summary>The plots pane: the last chart a run returned, drawn by Sinew's own renderer.</summary>
-internal sealed class PlotsView : Border
+/// <summary>
+/// The plots pane: the charts runs returned, drawn by Sinew's own renderer, with back and forward
+/// through the history (as in RStudio) and Save as PNG.
+/// </summary>
+internal sealed class PlotsView : DockPanel
 {
+    /// <summary>How many charts the pane keeps; older ones drop off the start.</summary>
+    public const int HistoryLimit = 50;
+
+    private readonly List<byte[]> _history = [];
     private readonly Image _image;
     private readonly TextBlock _hint;
+    private readonly Button _back;
+    private readonly Button _forward;
+    private readonly Button _save;
+    private readonly TextBlock _position;
+    private int _index = -1;
 
     public PlotsView()
     {
-        _image = new Image { Stretch = Stretch.Uniform, IsVisible = false };
+        _back = new Button { Content = "‹", Padding = new Avalonia.Thickness(10, 2) };
+        _forward = new Button { Content = "›", Padding = new Avalonia.Thickness(10, 2) };
+        _save = new Button { Content = "Save PNG", Padding = new Avalonia.Thickness(8, 2) };
+        ToolTip.SetTip(_back, "Previous chart");
+        ToolTip.SetTip(_forward, "Next chart");
+        _position = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7, FontSize = 12 };
+        _back.Click += (_, _) => GoTo(_index - 1);
+        _forward.Click += (_, _) => GoTo(_index + 1);
+        _save.Click += async (_, _) => await SaveAsync();
+        var bar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Margin = new Avalonia.Thickness(8, 6, 8, 0),
+            Children = { _back, _forward, _position, _save },
+        };
+        SetDock(bar, Avalonia.Controls.Dock.Top);
+        Children.Add(bar);
+
+        _image = new Image { Stretch = Stretch.Uniform, IsVisible = false, Margin = new Avalonia.Thickness(8) };
         _hint = new TextBlock
         {
             Text = "Charts appear here. Try a line that ends in a chart, such as\nchart(read csv \"sales.csv\", x: month, y: total) + line()",
@@ -20,16 +53,40 @@ internal sealed class PlotsView : Border
             TextWrapping = TextWrapping.Wrap,
             Opacity = 0.7,
         };
-        Child = new Panel { Children = { _hint, _image } };
-        Padding = new Avalonia.Thickness(8);
+        Children.Add(new Panel { Children = { _hint, _image } });
+        UpdateButtons();
     }
 
     /// <summary>The chart on show, or null before the first one.</summary>
     public Bitmap? Current { get; private set; }
 
+    /// <summary>How many charts the history holds.</summary>
+    public int Count => _history.Count;
+
+    /// <summary>Which chart is on show, counted from 0.</summary>
+    public int Index => _index;
+
+    /// <summary>Adds a chart to the end of the history and shows it.</summary>
     public void Show(byte[] png)
     {
-        using var stream = new MemoryStream(png);
+        _history.Add(png);
+        if (_history.Count > HistoryLimit)
+        {
+            _history.RemoveAt(0);
+        }
+
+        GoTo(_history.Count - 1);
+    }
+
+    public void GoTo(int index)
+    {
+        if (index < 0 || index >= _history.Count)
+        {
+            return;
+        }
+
+        _index = index;
+        using var stream = new MemoryStream(_history[index]);
         var bitmap = new Bitmap(stream);
         Bitmap? old = Current;
         Current = bitmap;
@@ -37,5 +94,38 @@ internal sealed class PlotsView : Border
         _image.IsVisible = true;
         _hint.IsVisible = false;
         old?.Dispose();
+        UpdateButtons();
+    }
+
+    private void UpdateButtons()
+    {
+        _back.IsEnabled = _index > 0;
+        _forward.IsEnabled = _index < _history.Count - 1;
+        _save.IsEnabled = _index >= 0;
+        _position.Text = _history.Count == 0 ? "" : $"{_index + 1} of {_history.Count}";
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_index < 0 || TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage)
+        {
+            return;
+        }
+
+        var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save the chart",
+            SuggestedFileName = "chart.png",
+            DefaultExtension = "png",
+            FileTypeChoices = [FilePickerFileTypes.ImagePng],
+            ShowOverwritePrompt = true,
+        });
+        if (file is null)
+        {
+            return;
+        }
+
+        await using var stream = await file.OpenWriteAsync();
+        await stream.WriteAsync(_history[_index]);
     }
 }

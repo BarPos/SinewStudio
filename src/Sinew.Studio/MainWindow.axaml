@@ -11,6 +11,10 @@
     <Border DockPanel.Dock="Top" Padding="8,6" BorderThickness="0,0,0,1"
             BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
       <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button x:Name="OpenButton" Content="Open" ToolTip.Tip="Open a .snw file (Ctrl+O)" />
+        <Button x:Name="SaveButton" Content="Save" ToolTip.Tip="Save, formatted (Ctrl+S; Ctrl+Shift+S saves as)" />
+        <Button x:Name="FormatButton" Content="Format" ToolTip.Tip="Format the file like sinew fmt (Shift+Alt+F)" />
+        <Separator Width="1" Margin="4,2" />
         <Button x:Name="RunLineButton" Content="Run line" ToolTip.Tip="Run the line or the selection (Ctrl+Enter)" />
         <Button x:Name="RunFileButton" Content="Run file" ToolTip.Tip="Run the whole file (Ctrl+Shift+Enter)" />
       </StackPanel>
