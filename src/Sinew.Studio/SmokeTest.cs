@@ -53,8 +53,14 @@ internal static class SmokeTest
             Check("plots pane shows it", window.PlotsPane.Current is not null);
             Check("console transcript", window.ConsolePane.Transcript.Contains("> 0.1 + 0.2 == 0.3", StringComparison.Ordinal));
 
-            // The web view is reported, not required: the spike measures where it works.
-            window.ReportsPane.EnsureWebView();
+            // The web view is reported, not required: the spike measures where it works. The platform
+            // creates it only once the pane is on screen, so the Reports tab comes to the front first.
+            window.ShowReportsPane();
+            if (chart.Html is not null)
+            {
+                window.ReportsPane.Show(chart.Html);
+            }
+
             for (int i = 0; i < 50 && !window.ReportsPane.WebViewCreated && !window.ReportsPane.WebViewStatus.StartsWith("unavailable", StringComparison.Ordinal); i++)
             {
                 await Task.Delay(200);

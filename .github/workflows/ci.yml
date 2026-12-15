@@ -1,10 +1,11 @@
 name: CI
 
-# Builds and tests every push and pull request on the six platforms Sinew ships for, then publishes
+# Builds and tests every pull request and every push to main on the six platforms Sinew ships for, then publishes
 # Studio with Native AOT on each and runs the smoke test in a real window. Never releases.
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -83,7 +84,8 @@ jobs:
       - name: Size
         shell: bash
         run: |
-          du -sh publish
+          # What a download would hold: everything but the debug symbols.
+          du -ch $(ls -d publish/* | grep -vE '\.(dbg|pdb)$|\.dSYM$') | tail -1
           ls -l publish
 
       - name: Smoke test

@@ -4,7 +4,7 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 
 | Phase | What it delivers | Gate | Status |
 | --- | --- | --- | --- |
-| M0 Spike (about 2 weeks) | Avalonia 12, AvaloniaEdit with the Sinew grammar, Dock and the web view in one window; Native AOT build and smoke test on all six platforms in CI | The window opens and the smoke test passes on all six platforms | In progress |
+| M0 Spike (about 2 weeks) | Avalonia 12, AvaloniaEdit with the Sinew grammar, Dock and the web view in one window; Native AOT build and smoke test on all six platforms in CI | The window opens and the smoke test passes on all six platforms | Gate passed ([#1](https://github.com/BarPos/SinewStudio/pull/1)); one hand check left |
 | M1 Editor and console (4 to 6 weeks) | Errors, completion, hover and formatting from `sinew lsp`; run line or file; a richer console; Plots pane with history; cancelling a run | Run a line and see a chart in under a second | Not started |
 | M2 Data, reports and notebooks (about 5 weeks) | Environment pane, data grid over Arrow tables, Reports pane, Explain and Why, question dialogs, `.snwnb` notebooks | Preview build for testers | Not started |
 | M3 AI agents (about 3 weeks) | Agent panel over the Agent Client Protocol (Claude, Codex, Gemini and others, signed in with the user's own account); a Sinew MCP server, also as `sinew mcp` | Claude edits and runs a notebook | Not started |
@@ -27,5 +27,12 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [x] Console session on the Sinew engine; Ctrl+Enter and Ctrl+Shift+Enter
 - [x] Charts in Plots; HTML in Reports through the system web view
 - [x] `--smoke-test` with a screenshot, run in CI on all six platforms with Native AOT
-- [ ] Smoke test green on all six platforms
+- [x] Smoke test green on all six platforms with Native AOT ([#1](https://github.com/BarPos/SinewStudio/pull/1))
+- [x] The smoke test brings the Reports pane to the front, so it reports whether each platform's web view starts
 - [ ] The Claude ACP adapter picks up a Claude plan sign-in (checked by hand)
+
+### Findings
+
+- Native AOT works for the whole UI stack. The only trim warnings come from Dock's `ItemsSource` generator, which Studio does not use.
+- The program is about 48 MB on Linux x64 before compression, plus 14 MB of native libraries (Skia, HarfBuzz, Oniguruma).
+- On Linux with WebKitGTK the web view reports `SupportedScenarios = NativeDialog`: it can open in its own window but not inside a pane. Embedding needs WPE WebKit. M1 decides between WPE and showing reports in a separate window on Linux.
