@@ -1,0 +1,111 @@
+name: CI
+
+# Builds and tests every push and pull request on the six platforms Sinew ships for, then publishes
+# Studio with Native AOT on each and runs the smoke test in a real window. Never releases.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  AVALONIA_TELEMETRY_OPTOUT: 1
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --configuration Release --no-restore
+
+      - name: Unit tests
+        run: dotnet test --configuration Release --no-build
+
+  aot:
+    # The M0 gate: the Native AOT program opens its window and passes the smoke test on every platform.
+    # Each job keeps a screenshot of the window and the size of the published folder.
+    name: Native AOT smoke test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            os: ubuntu-latest
+          - rid: linux-arm64
+            os: ubuntu-24.04-arm
+          - rid: win-x64
+            os: windows-latest
+          - rid: win-arm64
+            os: windows-11-arm
+          - rid: osx-arm64
+            os: macos-latest
+          - rid: osx-x64
+            os: macos-26-intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Linux packages (a virtual screen and the web view)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libwebkit2gtk-4.1-0
+
+      - name: Publish
+        run: dotnet publish src/Sinew.Studio --configuration Release --runtime ${{ matrix.rid }} --output publish
+
+      - name: Size
+        shell: bash
+        run: |
+          du -sh publish
+          ls -l publish
+
+      - name: Smoke test
+        shell: bash
+        env:
+          SINEW_STUDIO_SCREENSHOT: screenshots/${{ matrix.rid }}.png
+        run: |
+          exe=publish/sinew-studio
+          if [ "${{ runner.os }}" = "Windows" ]; then exe=publish/sinew-studio.exe; fi
+          "$exe" --version | tee version.txt
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            xvfb-run -a -s "-screen 0 1400x900x24" "$exe" --smoke-test | tee smoke.txt
+          else
+            "$exe" --smoke-test | tee smoke.txt
+          fi
+          test "${PIPESTATUS[0]}" = "0"
+          grep -q '^smoke test passed' smoke.txt
+
+      - name: Keep the screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshot-${{ matrix.rid }}
+          path: screenshots/
+          if-no-files-found: ignore
