@@ -1,0 +1,24 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- UI: Avalonia 12 and its editor, docking and web view controls, all MIT. -->
+    <PackageVersion Include="Avalonia" Version="12.2.2" />
+    <PackageVersion Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageVersion Include="Avalonia.Fonts.Inter" Version="12.2.2" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <PackageVersion Include="Avalonia.AvaloniaEdit" Version="12.0.0" />
+    <PackageVersion Include="AvaloniaEdit.TextMate" Version="12.0.0" />
+    <PackageVersion Include="Avalonia.Controls.WebView" Version="12.1.2" />
+    <PackageVersion Include="Dock.Avalonia" Version="12.2.0" />
+    <PackageVersion Include="Dock.Avalonia.Themes.Fluent" Version="12.2.0" />
+    <PackageVersion Include="Dock.Model.Avalonia" Version="12.2.0" />
+
+    <!-- The Sinew engine, the same version as the sinew binary that Studio bundles. -->
+    <PackageVersion Include="BarPos.Sinew.Runtime" Version="2026.12.15.9" />
+
+    <!-- Tests -->
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Sinew.Studio.Tests</RootNamespace>
+    <IsTestProject>true</IsTestProject>
+    <!-- The app is published with Native AOT; its tests run on the normal runtime. -->
+    <PublishAot>false</PublishAot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Sinew.Studio/Sinew.Studio.csproj" />
+  </ItemGroup>
+
+</Project>

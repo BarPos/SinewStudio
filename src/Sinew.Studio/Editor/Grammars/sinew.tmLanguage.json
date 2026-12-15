@@ -1,0 +1,160 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Sinew",
+  "scopeName": "source.sinew",
+  "fileTypes": ["snw"],
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#string" },
+    { "include": "#date" },
+    { "include": "#number" },
+    { "include": "#definition" },
+    { "include": "#keyword" },
+    { "include": "#contextual" },
+    { "include": "#verb" },
+    { "include": "#call" },
+    { "include": "#operator" },
+    { "include": "#variable" }
+  ],
+  "repository": {
+    "comment": {
+      "match": "#.*$",
+      "name": "comment.line.number-sign.sinew"
+    },
+    "string": {
+      "begin": "\"",
+      "end": "\"|$",
+      "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.sinew" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.string.end.sinew" } },
+      "name": "string.quoted.double.sinew",
+      "patterns": [
+        {
+          "match": "\\\\[nrt\"\\\\{}]",
+          "name": "constant.character.escape.sinew"
+        },
+        {
+          "match": "\\\\.",
+          "name": "invalid.illegal.escape.sinew"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.sinew" } },
+          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.sinew" } },
+          "name": "meta.interpolation.sinew",
+          "contentName": "source.sinew",
+          "patterns": [
+            { "include": "$self" }
+          ]
+        }
+      ]
+    },
+    "date": {
+      "match": "@\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?)?",
+      "name": "constant.other.date.sinew"
+    },
+    "number": {
+      "match": "\\b\\d[\\d_]*(\\.\\d[\\d_]*)?([eE][+-]?\\d+)?\\b",
+      "name": "constant.numeric.sinew"
+    },
+    "definition": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.function.sinew" },
+            "2": { "name": "entity.name.function.sinew" }
+          }
+        },
+        {
+          "match": "^\\s*(type)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)\\s*(?==)",
+          "captures": {
+            "1": { "name": "keyword.declaration.type.sinew" },
+            "2": { "name": "entity.name.type.sinew" }
+          }
+        },
+        {
+          "match": "\\b(unit)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.unit.sinew" },
+            "2": { "name": "entity.name.type.unit.sinew" }
+          }
+        }
+      ]
+    },
+    "keyword": {
+      "patterns": [
+        {
+          "match": "\\b(true|false)\\b",
+          "name": "constant.language.boolean.sinew"
+        },
+        {
+          "match": "\\bmissing\\b",
+          "name": "constant.language.missing.sinew"
+        },
+        {
+          "match": "\\b(and|or|not|in|is)\\b",
+          "name": "keyword.operator.word.sinew"
+        },
+        {
+          "match": "\\b(if|else|do|end|fn|as|by|where|use|args|unit|show|report|expect|warn|watch|live)\\b",
+          "name": "keyword.control.sinew"
+        }
+      ]
+    },
+    "contextual": {
+      "patterns": [
+        {
+          "match": "\\b(case)\\s*(?=$|#|\\bwhen\\b)",
+          "captures": { "1": { "name": "keyword.control.sinew" } }
+        },
+        {
+          "match": "^\\s*(when)\\b",
+          "captures": { "1": { "name": "keyword.control.sinew" } }
+        },
+        {
+          "match": "\\b(read)\\s+(csv|xlsx|sql|json|ndjson|parquet|arrow|[a-z]+)\\b",
+          "captures": {
+            "1": { "name": "keyword.other.read.sinew" },
+            "2": { "name": "keyword.other.format.sinew" }
+          }
+        },
+        {
+          "match": "\\b(write)\\s+(sql)\\b",
+          "captures": {
+            "1": { "name": "keyword.other.write.sinew" },
+            "2": { "name": "keyword.other.format.sinew" }
+          }
+        },
+        {
+          "match": "\\b(skip)\\s+(na)\\b",
+          "name": "keyword.other.sinew"
+        }
+      ]
+    },
+    "verb": {
+      "match": "(?<=\\|)\\s*(group\\s+by|count\\s+by|[\\p{L}_][\\p{L}\\p{N}_]*)",
+      "captures": { "1": { "name": "support.function.verb.sinew" } }
+    },
+    "call": {
+      "match": "\\b([\\p{L}_][\\p{L}\\p{N}_]*)\\s*(?=\\()",
+      "captures": { "1": { "name": "entity.name.function.call.sinew" } }
+    },
+    "operator": {
+      "patterns": [
+        { "match": "\\|", "name": "keyword.operator.pipe.sinew" },
+        { "match": "=>", "name": "keyword.operator.arrow.sinew" },
+        { "match": "±|\\+/-", "name": "keyword.operator.margin.sinew" },
+        { "match": "==|!=|<=|>=|<|>", "name": "keyword.operator.comparison.sinew" },
+        { "match": "=", "name": "keyword.operator.assignment.sinew" },
+        { "match": "[-+*/%]", "name": "keyword.operator.arithmetic.sinew" },
+        { "match": "\\?", "name": "keyword.operator.optional.sinew" },
+        { "match": "\\$", "name": "keyword.operator.secret.sinew" }
+      ]
+    },
+    "variable": {
+      "match": "[\\p{L}_][\\p{L}\\p{N}_]*",
+      "name": "variable.other.sinew"
+    }
+  }
+}

@@ -1,0 +1,35 @@
+<Project>
+  <!-- Build settings shared by every project. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!--
+    Version: year.month.day.buildnumber.shortgithash, e.g. 2026.12.20.3.a1b2c3d, as in Sinew.
+    The release workflow passes StudioNumericVersion (2026.12.20.3) and StudioCommit (a1b2c3d).
+    Local builds get 0.0.0.0.dev.
+  -->
+  <PropertyGroup>
+    <StudioNumericVersion Condition="'$(StudioNumericVersion)' == ''">0.0.0.0</StudioNumericVersion>
+    <StudioCommit Condition="'$(StudioCommit)' == ''">dev</StudioCommit>
+    <Version>$(StudioNumericVersion)</Version>
+    <AssemblyVersion>$(StudioNumericVersion)</AssemblyVersion>
+    <FileVersion>$(StudioNumericVersion)</FileVersion>
+    <InformationalVersion>$(StudioNumericVersion).$(StudioCommit)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Authors>BarPos</Authors>
+    <Company>BarPos</Company>
+    <Product>Sinew Studio</Product>
+    <Copyright>Copyright (c) 2026 Bartłomiej Postek</Copyright>
+  </PropertyGroup>
+</Project>

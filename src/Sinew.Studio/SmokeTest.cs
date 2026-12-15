@@ -1,0 +1,92 @@
+using Avalonia;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Sinew.Studio.Editor;
+using Sinew.Studio.Session;
+using TextMateSharp.Grammars;
+using TextMateSharp.Registry;
+
+namespace Sinew.Studio;
+
+/// <summary>
+/// sinew-studio --smoke-test: the M0 gate. It opens the real window and checks, on the platform it runs on,
+/// that the parts of the UI stack work together: the dock layout, the editor with the Sinew grammar,
+/// the engine in the console session, Sinew's chart renderer, and the system web view.
+/// Prints one line per check and exits with 0 when all required checks pass.
+/// </summary>
+internal static class SmokeTest
+{
+    public static async Task<int> RunAsync(MainWindow window)
+    {
+        var failures = new List<string>();
+        void Check(string name, bool ok, string detail = "")
+        {
+            Console.WriteLine($"{(ok ? "ok  " : "FAIL")}  {name}{(detail.Length > 0 ? ": " + detail : "")}");
+            if (!ok)
+            {
+                failures.Add(name);
+            }
+        }
+
+        try
+        {
+            Console.WriteLine($"Sinew Studio {StudioInfo.Version}, Sinew engine {StudioInfo.EngineVersion}, {System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}");
+            Check("window opened", window.IsVisible);
+            Check("dock layout", window.Layout.VisibleDockables?.Count > 0);
+
+            var registry = new Registry(new SinewRegistryOptions(ThemeName.LightPlus));
+            var grammar = registry.LoadGrammar(SinewRegistryOptions.ScopeName);
+            var tokens = grammar?.TokenizeLine("total = sum(amount)  # paid only", null, TimeSpan.FromSeconds(5));
+            Check("Sinew grammar", tokens is not null && tokens.Tokens.Length > 3, $"{tokens?.Tokens.Length ?? 0} tokens");
+            Check("editor", window.Editor.Document.LineCount > 1);
+
+            RunOutcome gate = await window.RunAsync("0.1 + 0.2 == 0.3");
+            Check("engine", gate.Success && gate.Display?.Trim() == "true", gate.Error ?? gate.Display ?? "");
+
+            string folder = Path.Combine(Path.GetTempPath(), $"sinew-studio-smoke-{Environment.ProcessId}");
+            Directory.CreateDirectory(folder);
+            string csv = Path.Combine(folder, "points.csv").Replace('\\', '/');
+            await File.WriteAllTextAsync(csv, "a,b\n1,2\n2,4\n3,3\n4,5\n");
+            RunOutcome chart = await window.RunAsync($"chart(read csv \"{csv}\", x: a, y: b) + line()");
+            bool isPng = chart.Png is { Length: > 8 } png && png[1] == (byte)'P' && png[2] == (byte)'N' && png[3] == (byte)'G';
+            Check("chart rendered to PNG", isPng, chart.Error ?? $"{chart.Png?.Length ?? 0} bytes");
+            Check("plots pane shows it", window.PlotsPane.Current is not null);
+            Check("console transcript", window.ConsolePane.Transcript.Contains("> 0.1 + 0.2 == 0.3", StringComparison.Ordinal));
+
+            // The web view is reported, not required: the spike measures where it works.
+            window.ReportsPane.EnsureWebView();
+            for (int i = 0; i < 50 && !window.ReportsPane.WebViewCreated && !window.ReportsPane.WebViewStatus.StartsWith("unavailable", StringComparison.Ordinal); i++)
+            {
+                await Task.Delay(200);
+            }
+
+            Console.WriteLine($"info  web view: {window.ReportsPane.WebViewStatus}");
+
+            // CI keeps a picture of the window from every platform.
+            if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } screenshot)
+            {
+                SaveScreenshot(window, screenshot);
+                Console.WriteLine($"info  screenshot: {screenshot}");
+            }
+            Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"FAIL  unexpected error: {ex}");
+            failures.Add("unexpected error");
+        }
+
+        await Dispatcher.UIThread.InvokeAsync(() => { });
+        Console.WriteLine(failures.Count == 0 ? "smoke test passed" : $"smoke test failed: {string.Join(", ", failures)}");
+        return failures.Count == 0 ? 0 : 1;
+    }
+
+    private static void SaveScreenshot(MainWindow window, string path)
+    {
+        var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
+        using var bitmap = new RenderTargetBitmap(size);
+        bitmap.Render(window);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        bitmap.Save(path, PngBitmapEncoderOptions.Default);
+    }
+}

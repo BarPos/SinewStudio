@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>sinew-studio</AssemblyName>
+    <RootNamespace>Sinew.Studio</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+
+    <!--
+      Studio ships as one native program per platform, like sinew. The M0 spike checks that the
+      UI stack (Avalonia, AvaloniaEdit with TextMate, Dock, the web view) builds and starts this way.
+      Trim and AOT warnings are kept visible but do not fail the publish while the spike measures them.
+    -->
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <ILLinkTreatWarningsAsErrors>false</ILLinkTreatWarningsAsErrors>
+    <IlcTreatWarningsAsErrors>false</IlcTreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Avalonia.AvaloniaEdit" />
+    <PackageReference Include="AvaloniaEdit.TextMate" />
+    <PackageReference Include="Avalonia.Controls.WebView" />
+    <PackageReference Include="Dock.Avalonia" />
+    <PackageReference Include="Dock.Avalonia.Themes.Fluent" />
+    <PackageReference Include="Dock.Model.Avalonia" />
+    <PackageReference Include="BarPos.Sinew.Runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- A copy of editors/vscode/syntaxes/sinew.tmLanguage.json from BarPos/Sinew. -->
+    <EmbeddedResource Include="Editor/Grammars/sinew.tmLanguage.json" LogicalName="sinew.tmLanguage.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sinew.Studio.Tests" />
+  </ItemGroup>
+
+</Project>
