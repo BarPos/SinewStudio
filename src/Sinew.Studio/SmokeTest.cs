@@ -94,6 +94,12 @@ internal static class SmokeTest
 
             Console.WriteLine($"info  web view: {window.ReportsPane.WebViewStatus}");
 
+            // Windows and macOS always have a system web view, so failing to set it up there is a bug in Studio.
+            if (!OperatingSystem.IsLinux())
+            {
+                Check("web view set up", !window.ReportsPane.WebViewStatus.StartsWith("unavailable", StringComparison.Ordinal), window.ReportsPane.WebViewStatus);
+            }
+
             // CI keeps a picture of the window from every platform.
             if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } screenshot)
             {

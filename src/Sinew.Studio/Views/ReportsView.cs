@@ -15,6 +15,7 @@ internal sealed class ReportsView : Border
 {
     private readonly TextBlock _hint;
     private readonly Button _openWindow;
+    private readonly StackPanel _hintPanel;
     private NativeWebView? _webView;
     private NativeWebDialog? _dialog;
     private bool _useDialog;
@@ -45,7 +46,8 @@ internal sealed class ReportsView : Border
                 ShowInDialog(_last);
             }
         };
-        Child = new StackPanel { Children = { _hint, _openWindow } };
+        _hintPanel = new StackPanel { Children = { _hint, _openWindow } };
+        Child = _hintPanel;
     }
 
     /// <summary>Whether the platform created a web view adapter, in the pane or in the report window.</summary>
@@ -103,7 +105,7 @@ internal sealed class ReportsView : Border
             };
             WebViewStatus = "waiting for the platform";
             Child = null;
-            Child = new Panel { Children = { _hint, _webView } };
+            Child = new Panel { Children = { _hintPanel, _webView } };
         }
         catch (Exception ex) when (ex is PlatformNotSupportedException or InvalidOperationException or DllNotFoundException)
         {
@@ -127,7 +129,7 @@ internal sealed class ReportsView : Border
             return;
         }
 
-        _hint.IsVisible = false;
+        _hintPanel.IsVisible = false;
         if (WebViewCreated)
         {
             _webView.NavigateToString(html, null!);
