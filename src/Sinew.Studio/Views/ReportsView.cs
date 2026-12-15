@@ -1,18 +1,26 @@
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform;
 
 namespace Sinew.Studio.Views;
 
 /// <summary>
 /// The reports pane: Sinew's HTML output in the system web view (WebView2 on Windows, WKWebView on
-/// macOS, WPE WebKit or WebKitGTK on Linux). When the system has no web view, it says so and the
-/// plots pane still shows charts.
+/// macOS). On Linux the pane uses WPE WebKit when it is installed; WebKitGTK cannot be embedded, so
+/// without WPE reports open in a separate window. When the system has no web view, the pane says so
+/// and the plots pane still shows charts.
 /// </summary>
 internal sealed class ReportsView : Border
 {
     private readonly TextBlock _hint;
+    private readonly Button _openWindow;
     private NativeWebView? _webView;
+    private NativeWebDialog? _dialog;
+    private bool _useDialog;
+    private bool _started;
     private string? _pending;
+    private string? _last;
 
     public ReportsView()
     {
@@ -23,26 +31,66 @@ internal sealed class ReportsView : Border
             TextWrapping = TextWrapping.Wrap,
             Opacity = 0.7,
         };
-        Child = _hint;
+        _openWindow = new Button
+        {
+            Content = "Open the report window",
+            IsVisible = false,
+            Margin = new Avalonia.Thickness(12, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        _openWindow.Click += (_, _) =>
+        {
+            if (_last is not null)
+            {
+                ShowInDialog(_last);
+            }
+        };
+        Child = new StackPanel { Children = { _hint, _openWindow } };
     }
 
-    /// <summary>Whether the platform created a web view adapter.</summary>
+    /// <summary>Whether the platform created a web view adapter, in the pane or in the report window.</summary>
     public bool WebViewCreated { get; private set; }
 
     /// <summary>What the web view reported about itself, or why there is none.</summary>
     public string WebViewStatus { get; private set; } = "not started";
 
-    /// <summary>Creates the web view, unless it exists already. Studio does this when the pane is first needed.</summary>
+    /// <summary>Whether reports open in a separate window instead of the pane (Linux without WPE).</summary>
+    public bool UsesWindow => _useDialog;
+
+    /// <summary>Picks where reports show and creates the web view. Studio does this when the pane is first needed.</summary>
     public void EnsureWebView()
     {
-        if (_webView is not null)
+        if (_started)
         {
             return;
         }
 
+        _started = true;
+        IReadOnlyList<WebViewAdapterType>? preference = null;
+        if (OperatingSystem.IsLinux())
+        {
+            var wpe = SafeInfo(WebViewAdapterType.WpeWebKit);
+            if (wpe is { IsSupported: true, IsInstalled: true } && (wpe.SupportedScenarios & (WebViewEmbeddingScenario.NativeControlHost | WebViewEmbeddingScenario.OffscreenRenderer)) != 0)
+            {
+                preference = [WebViewAdapterType.WpeWebKit];
+            }
+            else if (SafeInfo(WebViewAdapterType.WebKitGtk) is { IsSupported: true, IsInstalled: true })
+            {
+                _useDialog = true;
+                WebViewStatus = "report window (WebKitGTK; install WPE WebKit to show reports in the pane)";
+                _hint.Text = "Reports open in their own window. Install WPE WebKit (libwpewebkit) to show them here instead.";
+                return;
+            }
+            else
+            {
+                Unavailable("neither WPE WebKit nor WebKitGTK is installed");
+                return;
+            }
+        }
+
         try
         {
-            _webView = new NativeWebView();
+            _webView = new NativeWebView { AdapterPreference = preference };
             _webView.AdapterCreated += (_, _) =>
             {
                 WebViewCreated = true;
@@ -60,14 +108,20 @@ internal sealed class ReportsView : Border
         catch (Exception ex) when (ex is PlatformNotSupportedException or InvalidOperationException or DllNotFoundException)
         {
             _webView = null;
-            WebViewStatus = $"unavailable: {ex.Message}";
-            _hint.Text = "This system has no web view, so reports cannot be shown here yet. Charts still appear in Plots.";
+            Unavailable(ex.Message);
         }
     }
 
     public void Show(string html)
     {
         EnsureWebView();
+        _last = html;
+        if (_useDialog)
+        {
+            ShowInDialog(html);
+            return;
+        }
+
         if (_webView is null)
         {
             return;
@@ -81,6 +135,58 @@ internal sealed class ReportsView : Border
         else
         {
             _pending = html;
+        }
+    }
+
+    private void ShowInDialog(string html)
+    {
+        _openWindow.IsVisible = true;
+        if (_dialog is null)
+        {
+            var dialog = new NativeWebDialog { Title = "Sinew report", AdapterPreference = [WebViewAdapterType.WebKitGtk] };
+            dialog.AdapterCreated += (_, _) =>
+            {
+                WebViewCreated = true;
+                WebViewStatus = "report window: " + (dialog.TryGetWebViewPlatformHandle()?.HandleDescriptor ?? "WebKitGTK");
+            };
+            dialog.Closing += (_, _) =>
+            {
+                _dialog = null;
+                dialog.Dispose();
+            };
+            _dialog = dialog;
+            dialog.NavigateToString(html);
+            if (TopLevel.GetTopLevel(this) is { } owner)
+            {
+                dialog.Show(owner);
+            }
+            else
+            {
+                dialog.Show();
+            }
+        }
+        else
+        {
+            _dialog.NavigateToString(html);
+            _dialog.Focus();
+        }
+    }
+
+    private void Unavailable(string reason)
+    {
+        WebViewStatus = $"unavailable: {reason}";
+        _hint.Text = "This system has no web view, so reports cannot be shown yet. Charts still appear in Plots.";
+    }
+
+    private static DetailedWebViewAdapterInfo? SafeInfo(WebViewAdapterType type)
+    {
+        try
+        {
+            return WebViewAdapterInfo.GetAdapterInfo(type);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or InvalidOperationException or PlatformNotSupportedException)
+        {
+            return null;
         }
     }
 }

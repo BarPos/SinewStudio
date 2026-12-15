@@ -15,8 +15,8 @@
     <PackageVersion Include="Dock.Avalonia.Themes.Fluent" Version="12.2.0" />
     <PackageVersion Include="Dock.Model.Avalonia" Version="12.2.0" />
 
-    <!-- The Sinew engine, the same version as the sinew binary that Studio bundles. -->
-    <PackageVersion Include="BarPos.Sinew.Runtime" Version="2026.12.15.9" />
+    <!-- The Sinew engine, the same version as the sinew binary that Studio bundles (SinewRelease in Directory.Build.props). -->
+    <PackageVersion Include="BarPos.Sinew.Runtime" Version="$(SinewRuntimeVersion)" />
 
     <!-- Tests -->
     <PackageVersion Include="xunit.v3" Version="4.0.4" />

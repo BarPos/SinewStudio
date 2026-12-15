@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Sinew.Studio.Editor;
+using Sinew.Studio.Lsp;
 using Sinew.Studio.Session;
 using TextMateSharp.Grammars;
 using TextMateSharp.Registry;
@@ -50,8 +51,33 @@ internal static class SmokeTest
             RunOutcome chart = await window.RunAsync($"chart(read csv \"{csv}\", x: a, y: b) + line()");
             bool isPng = chart.Png is { Length: > 8 } png && png[1] == (byte)'P' && png[2] == (byte)'N' && png[3] == (byte)'G';
             Check("chart rendered to PNG", isPng, chart.Error ?? $"{chart.Png?.Length ?? 0} bytes");
-            Check("plots pane shows it", window.PlotsPane.Current is not null);
+            Check("plots pane shows it", window.PlotsPane.Current is not null && window.PlotsPane.Count == 1);
             Check("console transcript", window.ConsolePane.Transcript.Contains("> 0.1 + 0.2 == 0.3", StringComparison.Ordinal));
+
+            // The bundled sinew runs the language server. A build without it (BundleSinew=false) only reports it.
+            await window.LanguageServerStarted;
+            bool bundled = File.Exists(Path.Combine(AppContext.BaseDirectory, SinewLocator.ExecutableName));
+            if (bundled || window.Language.IsConnected)
+            {
+                Check("language server", window.Language.IsConnected, window.Language.Status);
+                string saved = Path.Combine(folder, "saved.snw");
+                window.Editor.Text = "x=1+2\n";
+                await window.SaveFileAsync(saved);
+                string written = await File.ReadAllTextAsync(saved);
+                Check("format on save", written == "x = 1 + 2\n", written.Trim());
+
+                window.Editor.Text = "price = 2\ntotal = nope + price\n";
+                for (int i = 0; i < 100 && !window.Language.Diagnostics.Any(d => d.IsError); i++)
+                {
+                    await Task.Delay(100);
+                }
+
+                Check("errors as you type", window.Language.Diagnostics.Any(d => d.IsError), window.Language.Diagnostics.FirstOrDefault(d => d.IsError)?.Message ?? "none");
+            }
+            else
+            {
+                Console.WriteLine($"info  language server: {window.Language.Status}");
+            }
 
             // The web view is reported, not required: the spike measures where it works. The platform
             // creates it only once the pane is on screen, so the Reports tab comes to the front first.
@@ -61,7 +87,7 @@ internal static class SmokeTest
                 window.ReportsPane.Show(chart.Html);
             }
 
-            for (int i = 0; i < 50 && !window.ReportsPane.WebViewCreated && !window.ReportsPane.WebViewStatus.StartsWith("unavailable", StringComparison.Ordinal); i++)
+            for (int i = 0; i < 100 && !window.ReportsPane.WebViewCreated && !window.ReportsPane.WebViewStatus.StartsWith("unavailable", StringComparison.Ordinal); i++)
             {
                 await Task.Delay(200);
             }

@@ -39,6 +39,39 @@
     <EmbeddedResource Include="Editor/Grammars/sinew.tmLanguage.json" LogicalName="sinew.tmLanguage.json" />
   </ItemGroup>
 
+  <!--
+    Every published Studio carries the sinew program of the same release, next to sinew-studio, for the
+    language server. It is downloaded from the BarPos/Sinew GitHub release and checked against the
+    release's SHA256SUMS. Pass -p:BundleSinew=false to publish without it (Studio then looks on the PATH).
+  -->
+  <PropertyGroup>
+    <BundleSinew Condition="'$(BundleSinew)' == ''">true</BundleSinew>
+    <SinewReleaseUrl>https://github.com/BarPos/Sinew/releases/download/v$(SinewRelease)</SinewReleaseUrl>
+    <SinewBundleCache>$(BaseIntermediateOutputPath)sinew/$(SinewRelease)/$(RuntimeIdentifier)/</SinewBundleCache>
+    <SinewZipName>sinew-$(SinewRelease)-$(RuntimeIdentifier).zip</SinewZipName>
+    <SinewExecutableName Condition="$(RuntimeIdentifier.StartsWith('win'))">sinew.exe</SinewExecutableName>
+    <SinewExecutableName Condition="!$(RuntimeIdentifier.StartsWith('win'))">sinew</SinewExecutableName>
+  </PropertyGroup>
+
+  <Target Name="BundleSinew" AfterTargets="Publish" Condition="'$(BundleSinew)' == 'true' and '$(RuntimeIdentifier)' != ''">
+    <DownloadFile SourceUrl="$(SinewReleaseUrl)/SHA256SUMS" DestinationFolder="$(SinewBundleCache)" SkipUnchangedFiles="true" />
+    <DownloadFile SourceUrl="$(SinewReleaseUrl)/$(SinewZipName)" DestinationFolder="$(SinewBundleCache)" SkipUnchangedFiles="true" />
+    <ReadLinesFromFile File="$(SinewBundleCache)SHA256SUMS">
+      <Output TaskParameter="Lines" ItemName="_SinewSumLine" />
+    </ReadLinesFromFile>
+    <GetFileHash Files="$(SinewBundleCache)$(SinewZipName)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_SinewZipHash" />
+    </GetFileHash>
+    <ItemGroup>
+      <_SinewExpectedLine Include="@(_SinewSumLine)" Condition="$([System.String]::Copy('%(Identity)').ToLowerInvariant().StartsWith('$(_SinewZipHash.ToLowerInvariant())')) and $([System.String]::Copy('%(Identity)').EndsWith('$(SinewZipName)'))" />
+    </ItemGroup>
+    <Error Condition="'@(_SinewExpectedLine)' == ''" Text="$(SinewZipName) does not match the SHA256SUMS of Sinew $(SinewRelease)." />
+    <Unzip SourceFiles="$(SinewBundleCache)$(SinewZipName)" DestinationFolder="$(SinewBundleCache)unzipped" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(SinewBundleCache)unzipped/$(SinewExecutableName)" DestinationFolder="$(PublishDir)" />
+    <Exec Condition="!$([MSBuild]::IsOSPlatform('Windows'))" Command="chmod +x &quot;$(PublishDir)$(SinewExecutableName)&quot;" />
+    <Message Importance="high" Text="Bundled sinew $(SinewRelease) ($(RuntimeIdentifier)) in $(PublishDir)" />
+  </Target>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Sinew.Studio.Tests" />
   </ItemGroup>

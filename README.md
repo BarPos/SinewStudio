@@ -4,14 +4,16 @@ Sinew Studio is a desktop IDE for [Sinew](https://github.com/BarPos/Sinew), the 
 
 It runs on the six platforms Sinew ships for: Windows x64 and Arm64, macOS on Apple silicon and Intel, and Linux x64 and Arm64. Each is one native program built with .NET 10 Native AOT.
 
-> **Status:** early. This is the first phase (M0), a spike that proves the UI stack on every platform. See [ROADMAP.md](ROADMAP.md) for what comes next.
+> **Status:** early. M0, the spike that proves the UI stack on every platform, is done; M1, the editor and console, is under way. See [ROADMAP.md](ROADMAP.md) for what comes next.
 
 ## What works now
 
 - An editor with Sinew syntax colours, from the same TextMate grammar as the VS Code extension.
+- Errors and warnings underlined as you type, completion, hover and Format (**Shift+Alt+F**), from `sinew lsp`, the language server the VS Code extension uses. The status bar counts the problems.
+- **Ctrl+O** opens a `.snw` file, **Ctrl+S** saves it (formatted), **Ctrl+Shift+S** saves it under another name.
 - A console session that keeps its bindings between runs, like the Sinew REPL.
 - **Ctrl+Enter** (**Cmd+Enter** on macOS) runs the line or the selection; **Ctrl+Shift+Enter** runs the whole file.
-- Charts appear in the Plots pane, drawn by Sinew's own renderer.
+- Charts appear in the Plots pane, drawn by Sinew's own renderer, with back and forward through the last 50 and Save PNG.
 - Reports and charts as HTML in the Reports pane, through the system web view.
 - Panes can be moved, tabbed, pinned and floated.
 
@@ -30,15 +32,19 @@ sinew-studio --version
 
 A native build for your platform: `dotnet publish src/Sinew.Studio -c Release -r <rid> -o publish`, where `<rid>` is `win-x64`, `win-arm64`, `osx-arm64`, `osx-x64`, `linux-x64` or `linux-arm64`. Native AOT needs the platform's C toolchain (Visual Studio's C++ workload on Windows, Xcode command line tools on macOS, `clang` and `zlib1g-dev` on Linux).
 
+Publishing downloads the `sinew` program of the release named by `SinewRelease` in `Directory.Build.props` from the BarPos/Sinew GitHub release, checks it against the release's SHA256SUMS and puts it next to `sinew-studio`. Add `-p:BundleSinew=false` to skip it.
+
+Studio looks for `sinew` in this order: the path in `SINEW_STUDIO_SINEW`, next to `sinew-studio`, then the `PATH`. Without it Studio still runs code, but has no language features. `dotnet test` runs the language server tests only when it finds `sinew` the same way.
+
 Set `AVALONIA_TELEMETRY_OPTOUT=1` to stop the Avalonia build tools from sending usage data.
 
 ### On Linux
 
-The Reports pane uses WPE WebKit or WebKitGTK. Install one of them, for example `sudo apt install libwebkit2gtk-4.1-0`. Without it Studio still runs, and charts still appear in Plots.
+The Reports pane uses WPE WebKit when it is installed. With only WebKitGTK (for example `sudo apt install libwebkit2gtk-4.1-0`), reports open in their own window, because WebKitGTK cannot be embedded in a pane. Without either, Studio still runs, and charts still appear in Plots.
 
 ## Smoke test
 
-`sinew-studio --smoke-test` opens the window, checks the dock layout, the grammar, the engine and the chart renderer, reports whether the web view started, prints one line per check and exits with 0 when they pass. CI runs it on all six platforms with the Native AOT build. With `SINEW_STUDIO_SCREENSHOT=path.png` set, it also saves a picture of the window.
+`sinew-studio --smoke-test` opens the window, checks the dock layout, the grammar, the engine and the chart renderer, the language server (errors as you type, format on save) when `sinew` is bundled, reports whether the web view started, prints one line per check and exits with 0 when they pass. CI runs it on all six platforms with the Native AOT build. With `SINEW_STUDIO_SCREENSHOT=path.png` set, it also saves a picture of the window.
 
 ## How it is built
 
