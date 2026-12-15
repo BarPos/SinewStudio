@@ -17,6 +17,7 @@
         <Separator Width="1" Margin="4,2" />
         <Button x:Name="RunLineButton" Content="Run line" ToolTip.Tip="Run the line or the selection (Ctrl+Enter)" />
         <Button x:Name="RunFileButton" Content="Run file" ToolTip.Tip="Run the whole file (Ctrl+Shift+Enter)" />
+        <Button x:Name="StopButton" Content="Stop" IsEnabled="False" ToolTip.Tip="Stop the run (Esc)" />
       </StackPanel>
     </Border>
     <Border DockPanel.Dock="Bottom" Padding="8,3" BorderThickness="0,1,0,0"

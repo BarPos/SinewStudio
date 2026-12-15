@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Sinew.Studio.Session;
 
 namespace Sinew.Studio.Views;
@@ -19,9 +20,12 @@ internal sealed class ConsoleView : DockPanel
     private readonly TextBox _input;
     private readonly List<string> _history = [];
     private int _historyIndex;
+    private readonly System.Text.StringBuilder _pending = new();
+    private readonly DispatcherTimer _flushTimer;
 
     public ConsoleView()
     {
+        _flushTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background, (_, _) => FlushPending());
         _input = new TextBox
         {
             FontFamily = Mono,
@@ -56,18 +60,64 @@ internal sealed class ConsoleView : DockPanel
     /// <summary>Everything the console shows, as text.</summary>
     public string Transcript => _transcript.Text ?? "";
 
-    /// <summary>Adds a run to the transcript: the code, what it printed, and its value or error.</summary>
+    /// <summary>Adds a finished run to the transcript: the code, what it printed, and its value or error.</summary>
     public void Append(RunOutcome outcome)
     {
+        BeginRun(outcome.Code);
+        WriteOutput(outcome.Output);
+        EndRun(outcome, outputShown: true);
+    }
+
+    /// <summary>Shows the code of a run that is starting; its output follows through <see cref="WriteOutput"/>.</summary>
+    public void BeginRun(string code)
+    {
+        FlushPending();
         var text = new System.Text.StringBuilder(_transcript.Text);
-        foreach (string line in outcome.Code.TrimEnd().Split('\n'))
+        foreach (string line in code.TrimEnd().Split('\n'))
         {
             text.Append(text.Length == 0 || text[^1] == '\n' ? "" : "\n").Append("> ").Append(line.TrimEnd('\r')).Append('\n');
         }
 
-        if (outcome.Output.Length > 0)
+        _transcript.Text = text.ToString();
+        _scroller.ScrollToEnd();
+    }
+
+    /// <summary>Adds printed text to the transcript. Safe to call from any thread: text shows within a tenth of a second.</summary>
+    public void WriteOutput(string text)
+    {
+        if (text.Length == 0)
         {
-            text.Append(outcome.Output.TrimEnd()).Append('\n');
+            return;
+        }
+
+        lock (_pending)
+        {
+            _pending.Append(text);
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            FlushPending();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(() => _flushTimer.Start());
+        }
+    }
+
+    /// <summary>Ends a run: its error, or its value (a chart is shown in Plots instead).</summary>
+    public void EndRun(RunOutcome outcome, bool outputShown = true)
+    {
+        if (!outputShown)
+        {
+            WriteOutput(outcome.Output);
+        }
+
+        FlushPending();
+        var text = new System.Text.StringBuilder(_transcript.Text);
+        if (text.Length > 0 && text[^1] != '\n')
+        {
+            text.Append('\n');
         }
 
         if (outcome.Error is not null)
@@ -85,6 +135,23 @@ internal sealed class ConsoleView : DockPanel
 
         _transcript.Text = text.ToString();
         _scroller.ScrollToEnd();
+    }
+
+    private void FlushPending()
+    {
+        _flushTimer.Stop();
+        string text;
+        lock (_pending)
+        {
+            text = _pending.ToString();
+            _pending.Clear();
+        }
+
+        if (text.Length > 0)
+        {
+            _transcript.Text += text;
+            _scroller.ScrollToEnd();
+        }
     }
 
     private void OnInputKeyDown(object? sender, KeyEventArgs e)

@@ -48,10 +48,15 @@ internal static class SmokeTest
             Directory.CreateDirectory(folder);
             string csv = Path.Combine(folder, "points.csv").Replace('\\', '/');
             await File.WriteAllTextAsync(csv, "a,b\n1,2\n2,4\n3,3\n4,5\n");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             RunOutcome chart = await window.RunAsync($"chart(read csv \"{csv}\", x: a, y: b) + line()");
+            long firstChart = clock.ElapsedMilliseconds;
+            clock.Restart();
+            await window.RunAsync($"chart(read csv \"{csv}\", x: a, y: b) + line()");
+            Console.WriteLine($"info  run a line to a chart in Plots: first {firstChart} ms, next {clock.ElapsedMilliseconds} ms (M1 gate: under 1000 ms)");
             bool isPng = chart.Png is { Length: > 8 } png && png[1] == (byte)'P' && png[2] == (byte)'N' && png[3] == (byte)'G';
             Check("chart rendered to PNG", isPng, chart.Error ?? $"{chart.Png?.Length ?? 0} bytes");
-            Check("plots pane shows it", window.PlotsPane.Current is not null && window.PlotsPane.Count == 1);
+            Check("plots pane shows it", window.PlotsPane.Current is not null && window.PlotsPane.Count == 2);
             Check("console transcript", window.ConsolePane.Transcript.Contains("> 0.1 + 0.2 == 0.3", StringComparison.Ordinal));
 
             // The bundled sinew runs the language server. A build without it (BundleSinew=false) only reports it.
