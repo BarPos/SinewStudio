@@ -32,11 +32,27 @@ public sealed class AgentSessionTests : IDisposable
             return true;
         }
 
+        public bool MayUse(string path) => true;
+
         public Task<string?> AskPermissionAsync(AgentPermissionRequest request)
         {
             Questions.Add($"{request.Title}: {string.Join(", ", request.Options.Select(o => o.Name))}");
             return Task.FromResult(answer);
         }
+    }
+
+    [Fact]
+    public void Tool_calls_name_their_files_in_locations_and_input()
+    {
+        string inside = Path.Combine(_folder, "a.snw");
+        string outside = Path.Combine(Path.GetTempPath(), "b.snw");
+        var call = new System.Text.Json.Nodes.JsonObject
+        {
+            ["locations"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["path"] = inside }),
+            ["rawInput"] = new System.Text.Json.Nodes.JsonObject { ["file_path"] = outside, ["path"] = "relative.snw" },
+        };
+
+        Assert.Equal([inside, outside], AgentSession.ToolPaths(call).ToList());
     }
 
     [Fact]

@@ -16,19 +16,10 @@ internal sealed class EnvironmentView : DockPanel
     private static readonly FontFamily Mono = new("Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace");
 
     private readonly ListBox _list;
-    private readonly TextBlock _hint;
+    private readonly Control _hint;
 
     public EnvironmentView()
     {
-        _hint = new TextBlock
-        {
-            Text = "Names you bind in the console or with Run appear here, with their types and units.",
-            Margin = new Avalonia.Thickness(12),
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.7,
-        };
-        SetDock(_hint, Avalonia.Controls.Dock.Top);
-        Children.Add(_hint);
 
         _list = new ListBox
         {
@@ -50,7 +41,8 @@ internal sealed class EnvironmentView : DockPanel
                 e.Handled = true;
             }
         };
-        Children.Add(_list);
+        _hint = Ui.EmptyState("Nothing bound yet", "Names you bind in the console or with Run appear here, with their types, units and a preview.");
+        Children.Add(new Panel { Children = { _list, _hint } });
     }
 
     /// <summary>Raised with a table's name when the user asks to see its rows.</summary>
@@ -83,7 +75,7 @@ internal sealed class EnvironmentView : DockPanel
             ColumnSpacing = 10,
         };
         grid.Children.Add(new TextBlock { Text = binding.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        var typeText = new TextBlock { Text = type, Opacity = 0.6, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var typeText = new TextBlock { Text = type, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Classes = { "muted" } };
         Grid.SetColumn(typeText, 1);
         grid.Children.Add(typeText);
         var preview = new TextBlock
@@ -91,6 +83,7 @@ internal sealed class EnvironmentView : DockPanel
             Text = binding.Preview,
             FontFamily = Mono,
             FontSize = 12,
+            Classes = { "muted" },
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -99,12 +92,12 @@ internal sealed class EnvironmentView : DockPanel
         grid.Children.Add(preview);
         if (binding.Type == "table")
         {
-            var explain = new Button { Content = "Explain", Padding = new Avalonia.Thickness(8, 1), FontSize = 12 };
+            var explain = Ui.Flat("Explain");
             ToolTip.SetTip(explain, $"Where {binding.Name} came from: its files and every step, with row counts (explain {binding.Name})");
             explain.Click += (_, _) => ExplainRequested?.Invoke(binding.Name);
             Grid.SetColumn(explain, 3);
             grid.Children.Add(explain);
-            var view = new Button { Content = "View", Padding = new Avalonia.Thickness(8, 1), FontSize = 12 };
+            var view = Ui.Small("View", $"See the rows of {binding.Name}");
             view.Click += (_, _) => ViewRequested?.Invoke(binding.Name);
             Grid.SetColumn(view, 4);
             grid.Children.Add(view);

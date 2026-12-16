@@ -1,12 +1,439 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ae="using:AvaloniaEdit"
              x:Class="Sinew.Studio.App"
              Name="Sinew Studio"
              RequestedThemeVariant="Default">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <Color x:Key="StudioWorkbenchColor">#14161B</Color>
+          <Color x:Key="StudioPanelColor">#1A1D23</Color>
+          <Color x:Key="StudioRaisedColor">#22262E</Color>
+          <Color x:Key="StudioHoverColor">#2A2F39</Color>
+          <Color x:Key="StudioBorderColor">#2A2E37</Color>
+          <Color x:Key="StudioTextColor">#DDE2E9</Color>
+          <Color x:Key="StudioMutedColor">#8B94A3</Color>
+          <Color x:Key="StudioAccentColor">#7C89FF</Color>
+          <Color x:Key="StudioAccentHoverColor">#909BFF</Color>
+          <Color x:Key="StudioAccentSoftColor">#262B4A</Color>
+          <Color x:Key="StudioErrorColor">#FF7B72</Color>
+          <Color x:Key="StudioWarningColor">#E3B341</Color>
+          <Color x:Key="StudioWarningSoftColor">#33291A</Color>
+          <Color x:Key="StudioSuccessColor">#56D364</Color>
+          <Color x:Key="StudioCurrentLineColor">#1F232B</Color>
+          <Color x:Key="StudioSelectionColor">#33407A</Color>
+          <Color x:Key="StudioOnAccentColor">#FFFFFF</Color>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <Color x:Key="StudioWorkbenchColor">#EEF0F4</Color>
+          <Color x:Key="StudioPanelColor">#FFFFFF</Color>
+          <Color x:Key="StudioRaisedColor">#F5F6F9</Color>
+          <Color x:Key="StudioHoverColor">#E6E9EF</Color>
+          <Color x:Key="StudioBorderColor">#DDE1E8</Color>
+          <Color x:Key="StudioTextColor">#1F2329</Color>
+          <Color x:Key="StudioMutedColor">#677180</Color>
+          <Color x:Key="StudioAccentColor">#4A57D6</Color>
+          <Color x:Key="StudioAccentHoverColor">#3B47C2</Color>
+          <Color x:Key="StudioAccentSoftColor">#ECEEFF</Color>
+          <Color x:Key="StudioErrorColor">#C42B1C</Color>
+          <Color x:Key="StudioWarningColor">#9A6700</Color>
+          <Color x:Key="StudioWarningSoftColor">#FFF6DC</Color>
+          <Color x:Key="StudioSuccessColor">#1A7F37</Color>
+          <Color x:Key="StudioCurrentLineColor">#F5F7FB</Color>
+          <Color x:Key="StudioSelectionColor">#D6DBFF</Color>
+          <Color x:Key="StudioOnAccentColor">#FFFFFF</Color>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+
+      <SolidColorBrush x:Key="StudioWorkbenchBrush" Color="{DynamicResource StudioWorkbenchColor}" />
+      <SolidColorBrush x:Key="StudioPanelBrush" Color="{DynamicResource StudioPanelColor}" />
+      <SolidColorBrush x:Key="StudioRaisedBrush" Color="{DynamicResource StudioRaisedColor}" />
+      <SolidColorBrush x:Key="StudioHoverBrush" Color="{DynamicResource StudioHoverColor}" />
+      <SolidColorBrush x:Key="StudioBorderBrush" Color="{DynamicResource StudioBorderColor}" />
+      <SolidColorBrush x:Key="StudioTextBrush" Color="{DynamicResource StudioTextColor}" />
+      <SolidColorBrush x:Key="StudioMutedBrush" Color="{DynamicResource StudioMutedColor}" />
+      <SolidColorBrush x:Key="StudioAccentBrush" Color="{DynamicResource StudioAccentColor}" />
+      <SolidColorBrush x:Key="StudioAccentHoverBrush" Color="{DynamicResource StudioAccentHoverColor}" />
+      <SolidColorBrush x:Key="StudioAccentSoftBrush" Color="{DynamicResource StudioAccentSoftColor}" />
+      <SolidColorBrush x:Key="StudioErrorBrush" Color="{DynamicResource StudioErrorColor}" />
+      <SolidColorBrush x:Key="StudioWarningBrush" Color="{DynamicResource StudioWarningColor}" />
+      <SolidColorBrush x:Key="StudioWarningSoftBrush" Color="{DynamicResource StudioWarningSoftColor}" />
+      <SolidColorBrush x:Key="StudioSuccessBrush" Color="{DynamicResource StudioSuccessColor}" />
+      <SolidColorBrush x:Key="StudioCurrentLineBrush" Color="{DynamicResource StudioCurrentLineColor}" />
+      <SolidColorBrush x:Key="StudioSelectionBrush" Color="{DynamicResource StudioSelectionColor}" />
+      <SolidColorBrush x:Key="StudioOnAccentBrush" Color="{DynamicResource StudioOnAccentColor}" />
+      <FontFamily x:Key="StudioMonoFont">Cascadia Code, JetBrains Mono, SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace</FontFamily>
+
+      <!-- Fluent's accent, so focus rings, check boxes and selections match. -->
+      <Color x:Key="SystemAccentColor">#6170F0</Color>
+
+      <!-- Dock's surfaces and tabs in Studio's colours. -->
+      <SolidColorBrush x:Key="DockSurfaceWorkbenchBrush" Color="{DynamicResource StudioWorkbenchColor}" />
+      <SolidColorBrush x:Key="DockThemeBackgroundBrush" Color="{DynamicResource StudioWorkbenchColor}" />
+      <SolidColorBrush x:Key="DockSurfacePanelBrush" Color="{DynamicResource StudioPanelColor}" />
+      <SolidColorBrush x:Key="DockSurfaceEditorBrush" Color="{DynamicResource StudioPanelColor}" />
+      <SolidColorBrush x:Key="DockSurfaceSidebarBrush" Color="{DynamicResource StudioPanelColor}" />
+      <SolidColorBrush x:Key="DockThemeControlBackgroundBrush" Color="{DynamicResource StudioPanelColor}" />
+      <SolidColorBrush x:Key="DockSurfaceHeaderBrush" Color="{DynamicResource StudioPanelColor}" />
+      <SolidColorBrush x:Key="DockSurfaceHeaderActiveBrush" Color="{DynamicResource StudioPanelColor}" />
+      <SolidColorBrush x:Key="DockDocumentTabStripBackgroundBrush" Color="{DynamicResource StudioWorkbenchColor}" />
+      <SolidColorBrush x:Key="DockTabBackgroundBrush" Color="Transparent" />
+      <SolidColorBrush x:Key="DockTabHoverBackgroundBrush" Color="{DynamicResource StudioHoverColor}" />
+      <SolidColorBrush x:Key="DockTabActiveBackgroundBrush" Color="{DynamicResource StudioPanelColor}" />
+      <SolidColorBrush x:Key="DockTabActiveIndicatorBrush" Color="{DynamicResource StudioAccentColor}" />
+      <SolidColorBrush x:Key="DockTabForegroundBrush" Color="{DynamicResource StudioMutedColor}" />
+      <SolidColorBrush x:Key="DockTabActiveForegroundBrush" Color="{DynamicResource StudioTextColor}" />
+      <SolidColorBrush x:Key="DockTabSelectedForegroundBrush" Color="{DynamicResource StudioTextColor}" />
+      <SolidColorBrush x:Key="DockDocumentTabSelectedForegroundBrush" Color="{DynamicResource StudioTextColor}" />
+      <SolidColorBrush x:Key="DockDocumentTabPointerOverForegroundBrush" Color="{DynamicResource StudioTextColor}" />
+      <SolidColorBrush x:Key="DockThemeForegroundBrush" Color="{DynamicResource StudioTextColor}" />
+      <SolidColorBrush x:Key="DockBorderSubtleBrush" Color="{DynamicResource StudioBorderColor}" />
+      <SolidColorBrush x:Key="DockBorderStrongBrush" Color="{DynamicResource StudioBorderColor}" />
+      <SolidColorBrush x:Key="DockThemeBorderLowBrush" Color="{DynamicResource StudioBorderColor}" />
+      <SolidColorBrush x:Key="DockDocumentContentBorderBrush" Color="{DynamicResource StudioBorderColor}" />
+      <SolidColorBrush x:Key="DockSeparatorBrush" Color="{DynamicResource StudioBorderColor}" />
+      <SolidColorBrush x:Key="DockSplitterIdleBrush" Color="{DynamicResource StudioWorkbenchColor}" />
+      <SolidColorBrush x:Key="DockSplitterHoverBrush" Color="{DynamicResource StudioAccentColor}" />
+      <SolidColorBrush x:Key="DockSplitterDragBrush" Color="{DynamicResource StudioAccentColor}" />
+      <SolidColorBrush x:Key="DockThemeAccentBrush" Color="{DynamicResource StudioAccentColor}" />
+      <SolidColorBrush x:Key="DockApplicationAccentBrush" Color="{DynamicResource StudioAccentColor}" />
+      <SolidColorBrush x:Key="DockTargetIndicatorBrush" Color="{DynamicResource StudioAccentColor}" />
+      <SolidColorBrush x:Key="DockToolChromeIconBrush" Color="{DynamicResource StudioMutedColor}" />
+      <SolidColorBrush x:Key="DockChromeButtonForegroundBrush" Color="{DynamicResource StudioMutedColor}" />
+      <SolidColorBrush x:Key="DockChromeButtonHoverBackgroundBrush" Color="{DynamicResource StudioHoverColor}" />
+      <SolidColorBrush x:Key="DockChromeGripBrush" Color="Transparent" />
+
+      <!-- Toolbar icons, 16 by 16. -->
+      <StreamGeometry x:Key="IconOpen">M1.5 3.5A1.5 1.5 0 0 1 3 2h3.2l1.6 1.6H13A1.5 1.5 0 0 1 14.5 5.1V6H4.3a1.5 1.5 0 0 0-1.42 1.02L1.5 11.2V3.5ZM4.3 7h10.9a.5.5 0 0 1 .47.66l-1.7 5A1.5 1.5 0 0 1 12.55 13.7H2.3a.5.5 0 0 1-.47-.66l2-5.36A.5.5 0 0 1 4.3 7Z</StreamGeometry>
+      <StreamGeometry x:Key="IconSave">M3 1.5h8.4L14.5 4.6V13A1.5 1.5 0 0 1 13 14.5H3A1.5 1.5 0 0 1 1.5 13V3A1.5 1.5 0 0 1 3 1.5ZM4.5 2.8v3.4h6V2.8h-6ZM8 8.3a2.3 2.3 0 1 0 0 4.6a2.3 2.3 0 0 0 0-4.6Z</StreamGeometry>
+      <StreamGeometry x:Key="IconRun">M4.5 2.4v11.2a.6.6 0 0 0 .92.5l8.6-5.6a.6.6 0 0 0 0-1L5.42 1.9a.6.6 0 0 0-.92.5Z</StreamGeometry>
+      <StreamGeometry x:Key="IconRunAll">M1.5 2.6v10.8a.55.55 0 0 0 .85.46L9.6 8.46a.55.55 0 0 0 0-.92L2.35 2.14a.55.55 0 0 0-.85.46ZM8.5 2.6v1.6L13.4 8L8.5 11.8v1.6a.55.55 0 0 0 .85.46L16.1 8.46a.55.55 0 0 0 0-.92L9.35 2.14a.55.55 0 0 0-.85.46Z</StreamGeometry>
+      <StreamGeometry x:Key="IconStop">M4 3h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z</StreamGeometry>
+      <StreamGeometry x:Key="IconFormat">M2 3h12v1.4H2ZM5 6.3h9v1.4H5ZM5 9.6h9v1.4H5ZM2 12.9h12v1.4H2Z</StreamGeometry>
+      <StreamGeometry x:Key="IconFolder">M1.5 3.5A1.5 1.5 0 0 1 3 2h3.2l1.6 1.6H13A1.5 1.5 0 0 1 14.5 5.1V12.5A1.5 1.5 0 0 1 13 14H3A1.5 1.5 0 0 1 1.5 12.5Z</StreamGeometry>
+      <StreamGeometry x:Key="IconSettings">M6.9 1h2.2l.4 1.9c.4.15.78.37 1.12.63l1.85-.6 1.1 1.9-1.45 1.3c.07.42.07.86 0 1.28l1.45 1.3-1.1 1.9-1.85-.6c-.34.26-.72.48-1.12.63L9.1 15H6.9l-.4-1.9a4.6 4.6 0 0 1-1.12-.63l-1.85.6-1.1-1.9 1.45-1.3a3.9 3.9 0 0 1 0-1.28L2.43 7.29l1.1-1.9 1.85.6c.34-.26.72-.48 1.12-.63ZM8 5.6a2.4 2.4 0 1 0 0 4.8a2.4 2.4 0 0 0 0-4.8Z</StreamGeometry>
+      <StreamGeometry x:Key="IconTheme">M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13ZM8 3v10a5 5 0 0 1 0-10Z</StreamGeometry>
+    </ResourceDictionary>
+  </Application.Resources>
+
   <Application.Styles>
     <FluentTheme />
     <DockFluentTheme />
     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
+
+    <Style Selector="Window">
+      <Setter Property="Background" Value="{DynamicResource StudioWorkbenchBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+
+    <!-- Text styles used from code. -->
+    <Style Selector="TextBlock.hint">
+      <Setter Property="Foreground" Value="{DynamicResource StudioMutedBrush}" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="LineHeight" Value="19" />
+    </Style>
+    <Style Selector="TextBlock.muted">
+      <Setter Property="Foreground" Value="{DynamicResource StudioMutedBrush}" />
+    </Style>
+    <Style Selector="TextBlock.empty-title">
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="TextAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.empty-text">
+      <Setter Property="Foreground" Value="{DynamicResource StudioMutedBrush}" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="LineHeight" Value="19" />
+      <Setter Property="TextAlignment" Value="Center" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="MaxWidth" Value="300" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.mono">
+      <Setter Property="FontFamily" Value="{DynamicResource StudioMonoFont}" />
+    </Style>
+    <Style Selector="TextBox.mono">
+      <Setter Property="FontFamily" Value="{DynamicResource StudioMonoFont}" />
+    </Style>
+    <Style Selector="TextBlock.error-text">
+      <Setter Property="Foreground" Value="{DynamicResource StudioErrorBrush}" />
+    </Style>
+    <Style Selector="TextBlock.folder-mark">
+      <Setter Property="Foreground" Value="{DynamicResource StudioMutedBrush}" />
+    </Style>
+    <Style Selector="TextBlock.sinew-mark">
+      <Setter Property="Foreground" Value="{DynamicResource StudioAccentBrush}" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="FontSize" Value="11" />
+    </Style>
+    <Style Selector="TextBlock.file-mark">
+      <Setter Property="Foreground" Value="{DynamicResource StudioMutedBrush}" />
+    </Style>
+
+    <!-- The toolbar. -->
+    <Style Selector="Border.toolbar">
+      <Setter Property="Background" Value="{DynamicResource StudioWorkbenchBrush}" />
+      <Setter Property="Padding" Value="10,7" />
+    </Style>
+    <Style Selector="TextBlock.brand">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="FontSize" Value="13.5" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.brand-mark">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentBrush}" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Width" Value="22" />
+      <Setter Property="Height" Value="22" />
+    </Style>
+    <Style Selector="Border.toolbar-divider">
+      <Setter Property="Width" Value="1" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="Margin" Value="6,0" />
+      <Setter Property="Background" Value="{DynamicResource StudioBorderBrush}" />
+    </Style>
+    <Style Selector="Button.tool">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="9,5" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
+    </Style>
+    <Style Selector="Button.tool:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
+    </Style>
+    <Style Selector="Button.tool:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.tool PathIcon">
+      <Setter Property="Width" Value="14" />
+      <Setter Property="Height" Value="14" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioMutedBrush}" />
+    </Style>
+    <Style Selector="Button.run">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioOnAccentBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="11,5" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.run:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioOnAccentBrush}" />
+    </Style>
+    <Style Selector="Button.run PathIcon">
+      <Setter Property="Width" Value="12" />
+      <Setter Property="Height" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioOnAccentBrush}" />
+    </Style>
+    <Style Selector="Button.tool.stop:not(:disabled) PathIcon">
+      <Setter Property="Foreground" Value="{DynamicResource StudioErrorBrush}" />
+    </Style>
+
+    <!-- Small buttons inside panes. -->
+    <Style Selector="Button.flat">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioAccentBrush}" />
+    </Style>
+    <Style Selector="Button.flat:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioAccentBrush}" />
+    </Style>
+    <Style Selector="Button.small">
+      <Setter Property="Padding" Value="9,3" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Background" Value="{DynamicResource StudioRaisedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Button.small:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioHoverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Padding" Value="12,4" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Background" Value="{DynamicResource StudioAccentBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioOnAccentBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioOnAccentBrush}" />
+    </Style>
+
+    <!-- Text boxes: quiet fields that light up with the accent when focused. -->
+    <Style Selector="TextBox">
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Background" Value="{DynamicResource StudioRaisedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+    </Style>
+    <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="{DynamicResource StudioRaisedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioMutedBrush}" />
+    </Style>
+    <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="{DynamicResource StudioPanelBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioAccentBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <!-- The status bar. -->
+    <Style Selector="Border.statusbar">
+      <Setter Property="Background" Value="{DynamicResource StudioWorkbenchBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+      <Setter Property="BorderThickness" Value="0,1,0,0" />
+      <Setter Property="Padding" Value="12,4" />
+    </Style>
+    <Style Selector="Border.statusbar TextBlock">
+      <Setter Property="FontSize" Value="11.5" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioMutedBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.statusbar TextBlock.status-main">
+      <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
+    </Style>
+    <Style Selector="Ellipse.status-dot">
+      <Setter Property="Width" Value="7" />
+      <Setter Property="Height" Value="7" />
+      <Setter Property="Fill" Value="{DynamicResource StudioSuccessBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Ellipse.status-dot.busy">
+      <Setter Property="Fill" Value="{DynamicResource StudioAccentBrush}" />
+    </Style>
+    <Style Selector="Ellipse.status-dot.failed">
+      <Setter Property="Fill" Value="{DynamicResource StudioErrorBrush}" />
+    </Style>
+
+    <!-- Bars, cards and chat. -->
+    <Style Selector="Border.info-bar">
+      <Setter Property="Background" Value="{DynamicResource StudioWarningSoftBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioWarningBrush}" />
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+      <Setter Property="Padding" Value="12,6" />
+    </Style>
+    <Style Selector="Border.pane-bar">
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+      <Setter Property="Padding" Value="8,5" />
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{DynamicResource StudioRaisedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="10,8" />
+    </Style>
+    <Style Selector="Border.user-message">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentSoftBrush}" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="10,7" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
+      <Setter Property="Margin" Value="32,0,0,0" />
+    </Style>
+    <Style Selector="Border.permission">
+      <Setter Property="Background" Value="{DynamicResource StudioWarningSoftBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioWarningBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="10,8" />
+    </Style>
+    <Style Selector="Border.tool-call">
+      <Setter Property="Background" Value="{DynamicResource StudioRaisedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="8,5" />
+    </Style>
+    <Style Selector="Border.cell">
+      <Setter Property="Background" Value="{DynamicResource StudioPanelBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector="Border.cell:focus-within">
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioAccentBrush}" />
+    </Style>
+    <Style Selector="Border.code-area">
+      <Setter Property="Background" Value="{DynamicResource StudioRaisedBrush}" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+
+    <!-- Lists and trees: compact rows, soft selection. -->
+    <Style Selector="TreeViewItem">
+      <Setter Property="MinHeight" Value="26" />
+      <Setter Property="FontSize" Value="12.5" />
+    </Style>
+    <Style Selector="ListBox">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="10,6" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentSoftBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioHoverBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentSoftBrush}" />
+    </Style>
+    <Style Selector="TreeViewItem:selected /template/ Border#PART_LayoutRoot">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentSoftBrush}" />
+    </Style>
+
+    <!-- The command palette. -->
+    <Style Selector="Border.palette">
+      <Setter Property="Background" Value="{DynamicResource StudioPanelBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="8" />
+      <Setter Property="BoxShadow" Value="0 12 32 0 #50000000" />
+    </Style>
+    <Style Selector="TextBox.palette-query">
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="Padding" Value="10,7" />
+    </Style>
+    <Style Selector="ListBox.palette-list ListBoxItem">
+      <Setter Property="Padding" Value="10,6" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="ListBox.palette-list ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentSoftBrush}" />
+    </Style>
+    <Style Selector="Border.keycap">
+      <Setter Property="Background" Value="{DynamicResource StudioRaisedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="6,1" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!-- The code editor. -->
+    <Style Selector="ae|TextEditor">
+      <Setter Property="FontFamily" Value="{DynamicResource StudioMonoFont}" />
+      <Setter Property="LineNumbersForeground" Value="{DynamicResource StudioMutedBrush}" />
+    </Style>
   </Application.Styles>
 </Application>

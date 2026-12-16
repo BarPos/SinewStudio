@@ -208,6 +208,11 @@ internal sealed class StudioMcpServer : IAsyncDisposable
 
                 string body = text.ToString().TrimEnd('\n');
                 var content = new List<JsonObject> { TextContent(body.Length == 0 ? "(done, nothing printed)" : body) };
+                foreach (byte[] shown in outcome.Pictures)
+                {
+                    content.Add(new JsonObject { ["type"] = "image", ["data"] = Convert.ToBase64String(shown), ["mimeType"] = "image/png" });
+                }
+
                 if (outcome.Png is { } png)
                 {
                     content.Add(new JsonObject { ["type"] = "image", ["data"] = Convert.ToBase64String(png), ["mimeType"] = "image/png" });

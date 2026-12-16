@@ -26,8 +26,9 @@ internal sealed class DataView : DockPanel
 
     public DataView()
     {
-        _summary = new TextBlock { Opacity = 0.7, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        _why = new Button { Content = "Why this row", Padding = new Avalonia.Thickness(8, 1), FontSize = 12, IsEnabled = false };
+        _summary = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Classes = { "muted" } };
+        _why = Ui.Small("Why this row");
+        _why.IsEnabled = false;
         ToolTip.SetTip(_why, "Trace the selected row back to the input rows that made it (why)");
         _why.Click += (_, _) =>
         {
@@ -36,12 +37,15 @@ internal sealed class DataView : DockPanel
                 WhyRequested?.Invoke(_name, _grid.SelectedIndex + 1);
             }
         };
-        var bar = new StackPanel
+        var bar = new Border
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 10,
-            Margin = new Avalonia.Thickness(8, 4),
-            Children = { _summary, _why },
+            Classes = { "pane-bar" },
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 10,
+                Children = { _summary, _why },
+            },
         };
         SetDock(bar, Avalonia.Controls.Dock.Top);
         Children.Add(bar);

@@ -32,7 +32,8 @@ internal sealed class ConsoleView : DockPanel
             FontSize = 13,
             AcceptsReturn = false,
             PlaceholderText = "Type Sinew code and press Enter",
-            Margin = new Avalonia.Thickness(4),
+            InnerLeftContent = new TextBlock { Text = "›", Classes = { "mono" }, FontSize = 15, Margin = new Avalonia.Thickness(10, 0, 0, 1), VerticalAlignment = VerticalAlignment.Center, Foreground = Avalonia.Application.Current?.FindResource("StudioAccentBrush") as IBrush },
+            Margin = new Avalonia.Thickness(8, 4, 8, 8),
         };
         _input.KeyDown += OnInputKeyDown;
         SetDock(_input, Avalonia.Controls.Dock.Bottom);
@@ -43,7 +44,8 @@ internal sealed class ConsoleView : DockPanel
             FontFamily = Mono,
             FontSize = 13,
             TextWrapping = TextWrapping.NoWrap,
-            Margin = new Avalonia.Thickness(8, 4),
+            LineHeight = 19,
+            Margin = new Avalonia.Thickness(12, 8),
             VerticalAlignment = VerticalAlignment.Top,
         };
         _scroller = new ScrollViewer
@@ -53,6 +55,9 @@ internal sealed class ConsoleView : DockPanel
         };
         Children.Add(_scroller);
     }
+
+    /// <summary>Puts the caret in the input line.</summary>
+    public void FocusInput() => _input.Focus();
 
     /// <summary>Raised with the code when the user presses Enter in the input line.</summary>
     public event EventHandler<string>? Submitted;

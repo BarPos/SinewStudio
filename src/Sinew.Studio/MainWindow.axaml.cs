@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -38,6 +39,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly SessionHost _session;
     private readonly TextEditor _editor;
     private readonly TextMate.Installation _textMate;
+    private readonly EditorTheme _editorTheme;
     private readonly ConsoleView _console;
     private readonly PlotsView _plots;
     private readonly ReportsView _reports;
@@ -52,6 +54,15 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly LanguageFeatures _language;
     private readonly NotebookView _notebook;
     private readonly AgentView _agent;
+    private readonly ProjectView _files;
+    private readonly ContentControl _editorContent = new();
+    private readonly Border _diskBar;
+    private readonly TextBlock _diskText;
+    private readonly DispatcherTimer _diskTimer;
+    private FileSystemWatcher? _watcher;
+    private string? _project;
+    private string? _savedText;
+    private SettingsWindow? _settings;
     private int _cellRuns;
     private string? _file;
     private bool _dirty;
@@ -69,22 +80,30 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         InitializeComponent();
 
         string? file = options.File is null ? null : Path.GetFullPath(options.File);
+        if (file is not null && Directory.Exists(file))
+        {
+            _project = file.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            file = null;
+        }
+
         _file = file;
         // Questions from scripts (ask, confirm, choose) open a dialog over this window.
         var questions = new DialogUserInput(() => this, text => _console!.WriteOutput(text), () => Dispatcher.UIThread.Post(() => CancelRun()));
-        _session = new SessionHost(file is null ? null : Path.GetDirectoryName(file), questions);
+        _session = new SessionHost(file is null ? _project : Path.GetDirectoryName(file), questions);
 
         _editor = new TextEditor
         {
             ShowLineNumbers = true,
-            FontFamily = new FontFamily("Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace"),
-            FontSize = 13,
+            FontSize = 13.5,
+            Padding = new Avalonia.Thickness(6, 8, 0, 0),
             Text = file is not null && File.Exists(file) ? File.ReadAllText(file) : SampleCode,
         };
+        _savedText = file is not null && File.Exists(file) ? _editor.Text : null;
         _editor.Options.ConvertTabsToSpaces = true;
         _editor.Options.IndentationSize = 2;
-        _textMate = _editor.InstallTextMate(new SinewRegistryOptions(ThemeName.LightPlus));
+        _textMate = _editor.InstallTextMate(new SinewRegistryOptions(EditorTheme.TextMateTheme));
         _textMate.SetGrammar(SinewRegistryOptions.ScopeName);
+        _editorTheme = EditorTheme.Track(_editor, _textMate);
         _editor.AddHandler(KeyDownEvent, OnEditorKeyDown, RoutingStrategies.Tunnel);
         _editor.Document.TextChanged += (_, _) => MarkDirty();
         _notebook = new NotebookView();
@@ -99,6 +118,12 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _console.Submitted += async (_, code) => await RunAsync(code);
         _session.OutputWritten += _console.WriteOutput;
         _plots = new PlotsView();
+        // Charts drawn by show go to Plots as the run reaches them; the run's own value follows when it ends.
+        _session.PictureShown += png => Dispatcher.UIThread.Post(() =>
+        {
+            _plots.Show(png);
+            _outputDock!.ActiveDockable = _plotsTool;
+        });
         _reports = new ReportsView();
         _environment = new EnvironmentView();
         _environment.ViewRequested += async name => await ViewTableAsync(name);
@@ -107,8 +132,38 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         {
             Host = this,
             Tools = this,
-            Folder = () => _file is null ? _session.BaseDirectory : Path.GetDirectoryName(_file)!,
+            Folder = () => _project ?? (_file is null ? _session.BaseDirectory : Path.GetDirectoryName(_file)!),
             OpenFile = () => _file,
+        };
+        _files = new ProjectView();
+        _files.FileOpened += async path => await OpenFromFilesAsync(path);
+        _files.OpenFolderRequested += async () => await OpenFolderAsync();
+
+        // A bar over the editor for when the open file changes on disk while it has unsaved changes.
+        _diskText = new TextBlock { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        var reload = new Button { Content = "Reload" };
+        reload.Click += async (_, _) => await ReloadFromDiskAsync(force: true);
+        var keep = new Button { Content = "Keep mine", Classes = { "flat" } };
+        keep.Click += (_, _) =>
+        {
+            _diskBar!.IsVisible = false;
+            _savedText = ReadDisk(_file);
+        };
+        var barButtons = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 6, Children = { reload, keep } };
+        DockPanel.SetDock(barButtons, Avalonia.Controls.Dock.Right);
+        _diskBar = new Border
+        {
+            Classes = { "info-bar" },
+            IsVisible = false,
+            Child = new DockPanel { Children = { barButtons, _diskText } },
+        };
+        DockPanel.SetDock(_diskBar, Avalonia.Controls.Dock.Top);
+        _editorContent.Content = _editor;
+        _diskTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _diskTimer.Tick += async (_, _) =>
+        {
+            _diskTimer.Stop();
+            await OnDiskChangedAsync();
         };
 
         var factory = _factory = new Factory();
@@ -116,7 +171,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         {
             Id = "Editor",
             Title = file is null ? "untitled.snw" : Path.GetFileName(file),
-            Content = _editor,
+            Content = new DockPanel { Children = { _diskBar, _editorContent } },
             CanClose = false,
         };
         var documents = _documents = new DocumentDock
@@ -149,8 +204,9 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         var projectTool = new Tool
         {
             Id = "Project",
-            Title = "Project",
-            Content = Placeholder("Projects, tests and packages come in a later phase.\nFor now Studio opens one .snw file:\nsinew-studio report.snw"),
+            Title = "Files",
+            Content = _files,
+            CanClose = false,
         };
         var projectDock = new ToolDock
         {
@@ -232,15 +288,29 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             }
         };
         OpenButton.Click += async (_, _) => await OpenAsync();
+        OpenFolderButton.Click += async (_, _) => await OpenFolderAsync();
+        SettingsButton.Click += (_, _) => OpenSettings(SettingsWindow.General);
+        _agent.SettingsRequested += () => OpenSettings(SettingsWindow.Agent);
         SaveButton.Click += async (_, _) => await SaveAsync(saveAs: false);
         FormatButton.Click += async (_, _) => await FormatAsync();
         StopButton.Click += (_, _) => CancelRun();
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
+        Commands = BuildCommands();
+        Palette.FileChosen += OpenFromFilesAsync;
+        Palette.Closed += () => _editor.Focus();
+        if (OperatingSystem.IsMacOS())
+        {
+            NativeMenu.SetMenu(this, BuildMenu());
+        }
         SetStatus("Ready");
         UpdateTitle();
         Opened += async (_, _) => await StartLanguageServerAsync();
+        _files.Show(_project);
+        Watch();
         Closed += async (_, _) =>
         {
+            _watcher?.Dispose();
+            _editorTheme.Dispose();
             _textMate.Dispose();
             _notebook.DisposeCells();
             _session.Dispose();
@@ -312,15 +382,18 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         }
         else
         {
-            _editorDocument.Content = _editor;
+            _editorContent.Content = _editor;
             _editor.Text = text;
             _editor.CaretOffset = 0;
             await _language.ReopenAsync(DocumentUri(_file));
         }
 
+        _savedText = text;
+        _diskBar.IsVisible = false;
         _dirty = false;
         UpdateTitle();
         _factory.SetActiveDockable(_editorDocument);
+        Watch();
         SetStatus($"Opened {_file}");
     }
 
@@ -360,8 +433,11 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         path = Path.GetFullPath(path);
         if (IsNotebookOpen)
         {
-            await File.WriteAllTextAsync(path, _notebook.Text);
+            _savedText = _notebook.Text;
+            await File.WriteAllTextAsync(path, _savedText);
             _file = path;
+            _diskBar.IsVisible = false;
+            Watch();
             _dirty = false;
             UpdateTitle();
             SetStatus($"Saved {path}");
@@ -369,9 +445,12 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         }
 
         await _language.FormatAsync();
-        await File.WriteAllTextAsync(path, _editor.Text);
+        _savedText = _editor.Text;
+        await File.WriteAllTextAsync(path, _savedText);
         bool moved = path != _file;
         _file = path;
+        _diskBar.IsVisible = false;
+        Watch();
         _dirty = false;
         UpdateTitle();
         if (moved)
@@ -408,26 +487,156 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     private async void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
-        bool command = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
-        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && CancelRun())
+        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
         {
-            e.Handled = true;
+            if (Palette.IsVisible)
+            {
+                e.Handled = true;
+                Palette.Close();
+            }
+            else if (CancelRun())
+            {
+                e.Handled = true;
+            }
+
+            return;
         }
-        else if (command && e.Key == Key.O)
+
+        if (Palette.IsVisible && Palette.IsKeyboardFocusWithin)
         {
-            e.Handled = true;
-            await OpenAsync();
+            return;
         }
-        else if (command && e.Key == Key.S)
+
+        if (Commands.FirstOrDefault(c => c.Shortcut?.Matches(e) == true) is not { } command)
         {
-            e.Handled = true;
-            await SaveAsync(saveAs: e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            return;
         }
-        else if (e.Key == Key.F && e.KeyModifiers.HasFlag(KeyModifiers.Shift) && e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+
+        // Run line and Run file belong to the script editor: notebook cells, the console and the agent's prompt
+        // handle Enter combinations themselves.
+        if (command.Shortcut!.Key == Key.Enter && !EditorHasFocus())
         {
-            e.Handled = true;
-            await FormatAsync();
+            return;
         }
+
+        e.Handled = true;
+        await command.Run();
+    }
+
+    private bool EditorHasFocus()
+        => !IsNotebookOpen && (_editor.IsKeyboardFocusWithin || !(_console.IsKeyboardFocusWithin || _agent.IsKeyboardFocusWithin || _notebook.IsKeyboardFocusWithin || Palette.IsKeyboardFocusWithin));
+
+    /// <summary>Every command, for the palette, the shortcuts and the macOS menu.</summary>
+    internal IReadOnlyList<Palette.StudioCommand> Commands { get; }
+
+    private DateTime _lastRun;
+
+    private IReadOnlyList<Palette.StudioCommand> BuildCommands()
+    {
+        Palette.StudioCommand Command(string category, string title, Palette.Shortcut? shortcut, Func<Task> run) => new(category, title, shortcut, run);
+        Func<Task> Sync(Action action) => () =>
+        {
+            action();
+            return Task.CompletedTask;
+        };
+
+        var list = new List<Palette.StudioCommand>
+        {
+            Command("Go", "Go to file…", new(Key.P, Command: true), Sync(ShowFileChooser)),
+            Command("Go", "Command palette…", new(Key.P, Command: true, Shift: true), Sync(ShowCommandPalette)),
+            Command("Run", "Run line or selection", new(Key.Enter, Command: true), RunLineOnceAsync),
+            Command("Run", "Run file", new(Key.Enter, Command: true, Shift: true), RunFileOnceAsync),
+            Command("Run", "Stop the run", null, Sync(() => CancelRun())),
+            Command("File", "Open file…", new(Key.O, Command: true), OpenAsync),
+            Command("File", "Open folder…", new(Key.O, Command: true, Shift: true), OpenFolderAsync),
+            Command("File", "Save", new(Key.S, Command: true), () => SaveAsync(saveAs: false)),
+            Command("File", "Save as…", new(Key.S, Command: true, Shift: true), () => SaveAsync(saveAs: true)),
+            Command("Edit", "Format the file", new(Key.F, Shift: true, Alt: true), FormatAsync),
+            Command("View", "Show Plots", null, Sync(() => _outputDock.ActiveDockable = _plotsTool)),
+            Command("View", "Show Reports", null, Sync(ShowReportsPane)),
+            Command("View", "Show Environment", null, Sync(() => ShowTool("EnvironmentDock", "Environment"))),
+            Command("View", "Show the agent", null, Sync(ShowAgentPane)),
+            Command("View", "Focus the console", null, Sync(_console.FocusInput)),
+            Command("Preferences", "Settings", new(Key.OemComma, Command: true), Sync(() => OpenSettings(SettingsWindow.General))),
+            Command("Preferences", "AI agent settings", null, Sync(() => OpenSettings(SettingsWindow.Agent))),
+        };
+        list.Add(Command("Preferences", "Theme: follow the system", null, Sync(() => StudioSettings.ApplyTheme("system"))));
+        foreach (var theme in StudioThemes.All)
+        {
+            list.Add(Command("Preferences", $"Theme: {theme.Label}", null, Sync(() => StudioSettings.ApplyTheme(theme.Id))));
+        }
+
+        return list;
+    }
+
+    // A shortcut can reach Studio twice on macOS (the menu and the key event); one run is meant.
+    private async Task RunLineOnceAsync()
+    {
+        if ((DateTime.UtcNow - _lastRun).TotalMilliseconds < 200)
+        {
+            return;
+        }
+
+        _lastRun = DateTime.UtcNow;
+        await RunLineAsync();
+    }
+
+    private async Task RunFileOnceAsync()
+    {
+        if ((DateTime.UtcNow - _lastRun).TotalMilliseconds < 200)
+        {
+            return;
+        }
+
+        _lastRun = DateTime.UtcNow;
+        if (IsNotebookOpen)
+        {
+            await RunAllCellsAsync();
+        }
+        else
+        {
+            await RunAsync(_editor.Text);
+        }
+    }
+
+    /// <summary>Opens the palette on the project's files (Ctrl+P).</summary>
+    internal void ShowFileChooser()
+        => Palette.ShowFiles(Commands, _project ?? (_file is null ? _session.BaseDirectory : Path.GetDirectoryName(_file)!));
+
+    /// <summary>Opens the palette on the commands (Ctrl+Shift+P).</summary>
+    internal void ShowCommandPalette() => Palette.ShowCommands(Commands);
+
+    private void ShowTool(string dockId, string toolId)
+    {
+        if (FindDock(Layout, dockId) is IDock dock && dock.VisibleDockables?.FirstOrDefault(d => d.Id == toolId) is { } tool)
+        {
+            dock.ActiveDockable = tool;
+        }
+    }
+
+    /// <summary>The macOS menu bar: the same commands, so Cmd shortcuts reach Studio through the system.</summary>
+    private NativeMenu BuildMenu()
+    {
+        var menu = new NativeMenu();
+        foreach (var group in Commands.GroupBy(c => c.Category))
+        {
+            var items = new NativeMenu();
+            foreach (var command in group)
+            {
+                var item = new NativeMenuItem(command.Title);
+                if (command.Shortcut is { } shortcut)
+                {
+                    item.Gesture = shortcut.Gesture;
+                }
+
+                item.Click += async (_, _) => await command.Run();
+                items.Items.Add(item);
+            }
+
+            menu.Items.Add(new NativeMenuItem(group.Key) { Menu = items });
+        }
+
+        return menu;
     }
 
     /// <summary>The dock layout, for the smoke test.</summary>
@@ -621,13 +830,187 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     SessionHost Agents.IStudioTools.Session => _session;
 
+    bool Agents.IAgentHost.MayUse(string path) => MayUse(path);
+
+    /// <summary>Whether the agent may read or change <paramref name="path"/>: inside the project folder, or the open file.</summary>
+    internal bool MayUse(string path)
+    {
+        string full = Path.GetFullPath(path);
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        string? project = _project;
+        string? open = Dispatcher.UIThread.CheckAccess() ? _file : Dispatcher.UIThread.Invoke(() => _file);
+        return (project is not null && (string.Equals(full, project, comparison) || full.StartsWith(project + Path.DirectorySeparatorChar, comparison)))
+            || SamePath(full, open);
+    }
+
+    /// <summary>The project folder, or null when none is open.</summary>
+    internal string? ProjectFolder => _project;
+
+    internal ProjectView FilesPane => _files;
+
+    /// <summary>Makes <paramref name="folder"/> the project: the Files pane lists it, and the agent may change files in it.</summary>
+    internal void OpenFolder(string folder)
+    {
+        _project = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        _files.Show(_project);
+        Watch();
+        SetStatus($"Opened the folder {_project}" + (_agent.Session is null ? "" : "; reconnect the agent to work there"));
+    }
+
+    private async Task OpenFolderAsync()
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Open a project folder", AllowMultiple = false });
+        if (folders is [var picked] && picked.TryGetLocalPath() is { } path)
+        {
+            OpenFolder(path);
+        }
+    }
+
+    private async Task OpenFromFilesAsync(string path)
+    {
+        if (!path.EndsWith(".snw", StringComparison.OrdinalIgnoreCase) && !NotebookText.IsNotebook(path))
+        {
+            SetStatus($"Studio opens Sinew scripts (.snw) and notebooks (.snwnb); {Path.GetFileName(path)} is neither");
+            return;
+        }
+
+        try
+        {
+            await OpenFileAsync(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SetStatus($"Could not open {path}: {ex.Message}");
+        }
+    }
+
+    /// <summary>Watches the project folder (or the open file's folder) so the Files pane and the editor follow changes on disk.</summary>
+    private void Watch()
+    {
+        string? folder = _project ?? (_file is null ? null : Path.GetDirectoryName(_file));
+        if (_watcher is { } old && old.Path == folder && old.IncludeSubdirectories == (_project is not null))
+        {
+            return;
+        }
+
+        _watcher?.Dispose();
+        _watcher = null;
+        if (folder is null || !Directory.Exists(folder))
+        {
+            return;
+        }
+
+        try
+        {
+            var watcher = new FileSystemWatcher(folder)
+            {
+                IncludeSubdirectories = _project is not null,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+            };
+            FileSystemEventHandler changed = (_, _) => Dispatcher.UIThread.Post(() =>
+            {
+                _diskTimer.Stop();
+                _diskTimer.Start();
+            });
+            watcher.Changed += changed;
+            watcher.Created += changed;
+            watcher.Deleted += changed;
+            watcher.Renamed += (sender, e) => changed(sender, e);
+            watcher.EnableRaisingEvents = true;
+            _watcher = watcher;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or PlatformNotSupportedException)
+        {
+            // Without a watcher the editor still works; changes on disk show when the file is opened again.
+        }
+    }
+
+    private async Task OnDiskChangedAsync()
+    {
+        if (_project is not null)
+        {
+            _files.Show(_project);
+        }
+
+        await ReloadFromDiskAsync(force: false);
+    }
+
+    private static string? ReadDisk(string? path)
+    {
+        try
+        {
+            return path is not null && File.Exists(path) ? File.ReadAllText(path) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Brings a change on disk to the open file (by the agent or another program) into the editor: at once when it
+    /// has no unsaved changes, as one step Ctrl+Z undoes; otherwise a bar asks first, unless <paramref name="force"/>.
+    /// </summary>
+    internal async Task ReloadFromDiskAsync(bool force)
+    {
+        string? disk = ReadDisk(_file);
+        if (disk is null)
+        {
+            return;
+        }
+
+        string current = IsNotebookOpen ? _notebook.Text : _editor.Text;
+        if (disk == current)
+        {
+            _savedText = disk;
+            _diskBar.IsVisible = false;
+            if (_dirty)
+            {
+                _dirty = false;
+                UpdateTitle();
+            }
+
+            return;
+        }
+
+        if (!force && disk == _savedText)
+        {
+            return;
+        }
+
+        if (_dirty && !force)
+        {
+            _diskText.Text = $"{Path.GetFileName(_file)} changed on disk. Reload it and lose your unsaved changes, or keep yours?";
+            _diskBar.IsVisible = true;
+            return;
+        }
+
+        if (IsNotebookOpen)
+        {
+            _notebook.Load(disk);
+        }
+        else
+        {
+            int caret = _editor.CaretOffset;
+            _editor.Document.Replace(0, _editor.Document.TextLength, disk);
+            _editor.CaretOffset = Math.Min(caret, _editor.Document.TextLength);
+        }
+
+        _savedText = disk;
+        _dirty = false;
+        _diskBar.IsVisible = false;
+        UpdateTitle();
+        SetStatus($"{Path.GetFileName(_file)} changed on disk and was reloaded" + (IsNotebookOpen ? "" : " (Ctrl+Z undoes it)"));
+        await Task.CompletedTask;
+    }
+
     Task<string?> Agents.IAgentHost.AskPermissionAsync(Agents.AgentPermissionRequest request) => _agent.AskPermissionAsync(request);
 
     private static bool SamePath(string a, string? b)
         => b is not null && string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether the editor shows a notebook rather than a script.</summary>
-    internal bool IsNotebookOpen => ReferenceEquals(_editorDocument.Content, _notebook);
+    internal bool IsNotebookOpen => ReferenceEquals(_editorContent.Content, _notebook);
 
     internal NotebookView NotebookPane => _notebook;
 
@@ -643,7 +1026,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private void ShowNotebook(string text)
     {
         _notebook.Load(text);
-        _editorDocument.Content = _notebook;
+        _editorContent.Content = _notebook;
         _cellRuns = 0;
     }
 
@@ -737,11 +1120,11 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         e.Handled = true;
         if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
         {
-            await RunAsync(_editor.Text);
+            await RunFileOnceAsync();
         }
         else
         {
-            await RunLineAsync();
+            await RunLineOnceAsync();
         }
     }
 
@@ -757,21 +1140,42 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         int errors = _language.Diagnostics.Count(d => d.IsError);
         int warnings = _language.Diagnostics.Count - errors;
         string problems = IsNotebookOpen
-            ? "notebook: errors show under the cells"
+            ? "Notebook: errors show under the cells"
             : _language.IsConnected
                 ? $"{Plural(errors, "error")}, {Plural(warnings, "warning")}"
-                : "no language server";
-        StatusText.Text = $"{text}  ·  {problems}  ·  Sinew Studio {StudioInfo.Version}  ·  Sinew engine {StudioInfo.EngineVersion}";
-        ToolTip.SetTip(StatusText, "Language server: " + _language.Status);
+                : "No language server";
+        StatusText.Text = text;
+        ProblemsText.Text = problems;
+        VersionText.Text = $"Studio {StudioInfo.Version}  ·  Sinew {StudioInfo.EngineVersion}";
+        ToolTip.SetTip(ProblemsText, "Language server: " + _language.Status);
+        bool busy = text.StartsWith("Running", StringComparison.Ordinal) || text.StartsWith("Stopping", StringComparison.Ordinal) || text.EndsWith('…');
+        bool failed = text.Contains("error", StringComparison.OrdinalIgnoreCase) || text.StartsWith("Could not", StringComparison.Ordinal);
+        StatusDot.Classes.Set("busy", busy);
+        StatusDot.Classes.Set("failed", failed && !busy);
+    }
+
+    /// <summary>The status line's text, for the smoke test.</summary>
+    internal string StatusLine => $"{StatusText.Text}  ·  {ProblemsText.Text}  ·  {VersionText.Text}";
+
+    /// <summary>Opens the Settings window at <paramref name="section"/>, or brings the open one forward.</summary>
+    internal SettingsWindow OpenSettings(string section)
+    {
+        if (_settings is { } open)
+        {
+            open.ShowSection(section);
+            open.Activate();
+            return open;
+        }
+
+        var settings = _settings = new SettingsWindow(_agent, section);
+        settings.Closed += (_, _) =>
+        {
+            _settings = null;
+            _agent.Refresh();
+        };
+        settings.Show(this);
+        return settings;
     }
 
     private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
-
-    private static TextBlock Placeholder(string text) => new()
-    {
-        Text = text,
-        Margin = new Avalonia.Thickness(12),
-        TextWrapping = TextWrapping.Wrap,
-        Opacity = 0.7,
-    };
 }

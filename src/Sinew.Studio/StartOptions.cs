@@ -5,9 +5,10 @@ internal sealed record StartOptions
 {
     public const string Usage =
         """
-        Usage: sinew-studio [file.snw] [options]
+        Usage: sinew-studio [file.snw | folder] [options]
 
           file.snw        opens the file in the editor
+          folder          opens the folder as the project
           --smoke-test    opens the window, runs a few checks, prints the result and exits (for CI)
           --version, -v   prints the version
           --help, -h      prints this help
