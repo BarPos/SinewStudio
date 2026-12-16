@@ -5,9 +5,9 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 | Phase | What it delivers | Gate | Status |
 | --- | --- | --- | --- |
 | M0 Spike (about 2 weeks) | Avalonia 12, AvaloniaEdit with the Sinew grammar, Dock and the web view in one window; Native AOT build and smoke test on all six platforms in CI | The window opens and the smoke test passes on all six platforms | Gate passed ([#1](https://github.com/BarPos/SinewStudio/pull/1)); one hand check left |
-| M1 Editor and console (4 to 6 weeks) | Errors, completion, hover and formatting from `sinew lsp`; run line or file; a richer console; Plots pane with history; cancelling a run | Run a line and see a chart in under a second | In progress |
-| M2 Data, reports and notebooks (about 5 weeks) | Environment pane, data grid over Arrow tables, Reports pane, Explain and Why, question dialogs, `.snwnb` notebooks | Preview build for testers | Not started |
-| M3 AI agents (about 3 weeks) | Agent panel over the Agent Client Protocol (Claude, Codex, Gemini and others, signed in with the user's own account); a Sinew MCP server, also as `sinew mcp` | Claude edits and runs a notebook | Not started |
+| M1 Editor and console (4 to 6 weeks) | Errors, completion, hover and formatting from `sinew lsp`; run line or file; a richer console; Plots pane with history; cancelling a run | Run a line and see a chart in under a second | Done ([#3](https://github.com/BarPos/SinewStudio/pull/3), [#5](https://github.com/BarPos/SinewStudio/pull/5)) |
+| M2 Data, reports and notebooks (about 5 weeks) | Environment pane, data grid over Arrow tables, Reports pane, Explain and Why, question dialogs, `.snwnb` notebooks | Preview build for testers | In progress |
+| M3 AI agents (about 3 weeks) | Agent panel over the Agent Client Protocol (Claude, Codex, Gemini and others, signed in with the user's own account); a Sinew MCP server, also as `sinew mcp` | Claude edits and runs a notebook | In progress |
 | M4 Projects and release (about 4 weeks) | Project tree, tasks, test explorer, settings and keymaps, offline help; installers, update check, release workflow | v1.0 on the GitHub release | Not started |
 | M5 Version 1.1 (4 to 6 weeks) | Packages, secrets in the OS keychain, Live pane, snapshots and replay, SQL browser, Git, rename and find references | v1.1 | Not started |
 | M6 Version 2 (6 weeks or more) | Debugger over the Debug Adapter Protocol; inline AI completions | v2.0 | Not started |
@@ -21,6 +21,27 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - On Linux, reports show in the pane through WPE WebKit when it is installed. WebKitGTK cannot be embedded, so without WPE reports open in their own window.
 - Studio holds no AI model key. Agents sign in by themselves, so their use counts against the user's own plan.
 
+## M3 checklist
+
+- [x] Agent pane: a chat with an agent over the Agent Client Protocol (version 1), with its replies, thoughts and tool calls as they stream in, Stop, and the agent's permission questions answered in the pane
+- [x] Claude by default, through the `claude-agent-acp` adapter (`npx`), with the user's own Claude sign-in; any other ACP agent by its command, remembered in the settings
+- [x] The agent reads and edits the open file through Studio: its edits land in the editor, unsaved, after it asks
+- [x] Every agent session also gets the Sinew MCP server (`sinew mcp`, BarPos/Sinew#34), for the language reference and a scratch session
+- [x] Smoke test drives the pane against a scripted agent built into `sinew-studio` (`--fake-agent`) on every platform
+- [ ] Gate: Claude edits and runs a notebook (checked by hand with a Claude plan)
+- [x] The agent runs code in Studio's own console session (`studio_run`, `studio_check`, `studio_names`, `studio_table`), through an MCP server inside Studio that agents reach with `sinew-studio --mcp-bridge` on a loopback port with a secret token; its results show in the console, Plots and Environment panes
+
+## M2 checklist
+
+- [x] Environment pane: every binding with its type, unit and a one-line preview (engine support in BarPos/Sinew#32)
+- [x] Data viewer: a table's rows in a grid, with column types, opened from the Environment pane
+- [x] Reports pane fed by reports; a report brings the pane to the front
+- [x] Explain (Environment pane) and Why this row (data viewer)
+- [x] Question dialogs for `ask`, `confirm` and `choose`; cancelling one stops the run
+- [x] `.snwnb` notebooks: text and code cells, run a cell (Shift+Enter) or all, outputs under each cell, Render to HTML (engine support in BarPos/Sinew#33)
+- [ ] Notebook cells get errors as you type from `sinew lsp`
+- [ ] Gate: a preview build for testers
+
 ## M1 checklist
 
 - [x] Language features from `sinew lsp`: errors and warnings underlined as you type, completion (as you type and Ctrl+Space), hover, Format (Shift+Alt+F)
@@ -32,7 +53,7 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [x] Smoke test checks the language server, format on save and errors as you type
 - [x] Cancelling a run with Esc or the Stop button (engine support in BarPos/Sinew#31)
 - [x] Console output shown while a run is going
-- [ ] Gate: run a line and see a chart in under a second
+- [x] Gate: run a line and see a chart in under a second. The smoke test times it on every platform. Repeat runs take 35 to 165 ms everywhere; a first run takes under a second everywhere except the Intel Mac CI runner (1.8 s)
 
 ## M0 checklist
 

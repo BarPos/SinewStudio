@@ -1,0 +1,338 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using AvaloniaEdit;
+using AvaloniaEdit.TextMate;
+using Sinew.Studio.Editor;
+using Sinew.Studio.Notebooks;
+using Sinew.Studio.Session;
+using TextMateSharp.Grammars;
+
+namespace Sinew.Studio.Views;
+
+/// <summary>
+/// The notebook editor: Markdown text cells and Sinew code cells, one under the other, each code cell with its
+/// output under it. Cells run in the console session, so names bound in one cell are there in the next, in the
+/// console and in the Environment pane. Shift+Enter runs a code cell and moves to the next one.
+/// </summary>
+internal sealed class NotebookView : DockPanel
+{
+    internal static readonly FontFamily Mono = new("Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace");
+
+    private readonly StackPanel _cells = new() { Spacing = 10, Margin = new Thickness(12) };
+    private readonly ScrollViewer _scroller;
+    private readonly TextBox _title;
+    private bool _loading;
+
+    public NotebookView()
+    {
+        _title = new TextBox { PlaceholderText = "Title (optional)", MinWidth = 220, VerticalAlignment = VerticalAlignment.Center };
+        _title.TextChanged += (_, _) => OnChanged();
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 6) };
+        toolbar.Children.Add(Button("Run all", "Run every code cell from the top", (_, _) => RunAllRequested?.Invoke()));
+        toolbar.Children.Add(Button("+ Code", "Add a code cell at the end", (_, _) => AddCell(new NotebookCellText(true, ""), focus: true)));
+        toolbar.Children.Add(Button("+ Text", "Add a text cell at the end", (_, _) => AddCell(new NotebookCellText(false, ""), focus: true)));
+        toolbar.Children.Add(Button("Render", "Run the notebook from the top in a fresh session and save it as an HTML page next to it", (_, _) => RenderRequested?.Invoke()));
+        toolbar.Children.Add(_title);
+        SetDock(toolbar, Avalonia.Controls.Dock.Top);
+        Children.Add(toolbar);
+
+        _scroller = new ScrollViewer { Content = _cells, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        Children.Add(_scroller);
+    }
+
+    /// <summary>Raised when a code cell asks to run.</summary>
+    public event Func<CellView, Task>? RunRequested;
+
+    public event Action? RunAllRequested;
+
+    public event Action? RenderRequested;
+
+    /// <summary>Raised when the user changes anything, for the unsaved-changes mark.</summary>
+    public event Action? Changed;
+
+    public IReadOnlyList<CellView> Cells => _cells.Children.OfType<CellView>().ToList();
+
+    public IEnumerable<CellView> CodeCells => Cells.Where(c => c.IsCode);
+
+    public string? NotebookTitle => string.IsNullOrWhiteSpace(_title.Text) ? null : _title.Text.Trim();
+
+    /// <summary>The notebook as file text.</summary>
+    public string Text => NotebookText.Write(NotebookTitle, Cells.Select(c => c.ToCellText()));
+
+    /// <summary>Replaces the cells with the notebook in <paramref name="text"/>.</summary>
+    public void Load(string text)
+    {
+        _loading = true;
+        try
+        {
+            var (title, cells) = NotebookText.Read(text);
+            _title.Text = title ?? "";
+            _cells.Children.Clear();
+            foreach (var cell in cells)
+            {
+                AddCell(cell, focus: false);
+            }
+
+            if (cells.Count == 0)
+            {
+                AddCell(new NotebookCellText(true, ""), focus: false);
+            }
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    internal CellView AddCell(NotebookCellText cell, bool focus, int? index = null)
+    {
+        var view = new CellView(this, cell);
+        int at = Math.Clamp(index ?? _cells.Children.Count, 0, _cells.Children.Count);
+        _cells.Children.Insert(at, view);
+        OnChanged();
+        if (focus)
+        {
+            view.FocusEditor();
+            view.BringIntoView();
+        }
+
+        return view;
+    }
+
+    internal void Remove(CellView cell)
+    {
+        _cells.Children.Remove(cell);
+        OnChanged();
+    }
+
+    internal void Move(CellView cell, int by)
+    {
+        int index = _cells.Children.IndexOf(cell);
+        int to = index + by;
+        if (index < 0 || to < 0 || to >= _cells.Children.Count)
+        {
+            return;
+        }
+
+        _cells.Children.RemoveAt(index);
+        _cells.Children.Insert(to, cell);
+        OnChanged();
+    }
+
+    internal async Task RunAsync(CellView cell, bool moveNext)
+    {
+        if (RunRequested is { } run)
+        {
+            await run(cell);
+        }
+
+        if (moveNext)
+        {
+            var cells = Cells;
+            int index = cells.ToList().IndexOf(cell);
+            var next = cells.Skip(index + 1).FirstOrDefault();
+            if (next is null)
+            {
+                next = AddCell(new NotebookCellText(true, ""), focus: false);
+            }
+
+            next.FocusEditor();
+            next.BringIntoView();
+        }
+    }
+
+    internal void OnChanged()
+    {
+        if (!_loading)
+        {
+            Changed?.Invoke();
+        }
+    }
+
+    internal static Button Button(string text, string tip, EventHandler<RoutedEventArgs> click)
+    {
+        var button = new Button { Content = text, Padding = new Thickness(8, 2) };
+        ToolTip.SetTip(button, tip);
+        button.Click += click;
+        return button;
+    }
+}
+
+/// <summary>One cell of the notebook editor, with its output when it is code.</summary>
+internal sealed class CellView : Border
+{
+    private readonly NotebookView _owner;
+    private readonly TextEditor? _code;
+    private readonly TextBox? _markdown;
+    private readonly TextBox _name;
+    private readonly StackPanel _output = new() { Spacing = 4 };
+    private readonly TextBlock _counter;
+
+    public CellView(NotebookView owner, NotebookCellText cell)
+    {
+        _owner = owner;
+        IsCode = cell.IsCode;
+        BorderBrush = new SolidColorBrush(Color.FromRgb(0xD0, 0xD7, 0xDE));
+        BorderThickness = new Thickness(1);
+        CornerRadius = new CornerRadius(4);
+        Padding = new Thickness(6);
+
+        _counter = new TextBlock { Text = IsCode ? "[ ]" : "Text", FontFamily = NotebookView.Mono, Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center, MinWidth = 40 };
+        _name = new TextBox { Text = cell.Name ?? "", PlaceholderText = "name", Width = 110, IsVisible = IsCode, FontSize = 12 };
+        _name.TextChanged += (_, _) => _owner.OnChanged();
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        header.Children.Add(_counter);
+        if (IsCode)
+        {
+            header.Children.Add(NotebookView.Button("▶ Run", "Run this cell (Shift+Enter runs it and moves on)", async (_, _) => await _owner.RunAsync(this, moveNext: false)));
+        }
+
+        header.Children.Add(_name);
+        header.Children.Add(NotebookView.Button("↑", "Move up", (_, _) => _owner.Move(this, -1)));
+        header.Children.Add(NotebookView.Button("↓", "Move down", (_, _) => _owner.Move(this, 1)));
+        header.Children.Add(NotebookView.Button("+ Code", "Add a code cell below", (_, _) => _owner.AddCell(new NotebookCellText(true, ""), focus: true, Index + 1)));
+        header.Children.Add(NotebookView.Button("+ Text", "Add a text cell below", (_, _) => _owner.AddCell(new NotebookCellText(false, ""), focus: true, Index + 1)));
+        header.Children.Add(NotebookView.Button("✕", "Delete this cell", (_, _) => _owner.Remove(this)));
+
+        Control body;
+        if (IsCode)
+        {
+            _code = new TextEditor
+            {
+                Text = cell.Source,
+                FontFamily = NotebookView.Mono,
+                FontSize = 13,
+                ShowLineNumbers = true,
+                MinHeight = 24,
+                VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+                Background = new SolidColorBrush(Color.FromRgb(0xF6, 0xF8, 0xFA)),
+            };
+            _code.Options.ConvertTabsToSpaces = true;
+            _code.Options.IndentationSize = 2;
+            var textMate = _code.InstallTextMate(new SinewRegistryOptions(ThemeName.LightPlus));
+            textMate.SetGrammar(SinewRegistryOptions.ScopeName);
+            _code.Document.TextChanged += (_, _) => _owner.OnChanged();
+            _code.AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
+            body = _code;
+        }
+        else
+        {
+            _markdown = new TextBox
+            {
+                Text = cell.Source,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                PlaceholderText = "Markdown text: # headings, **bold**, lists, links",
+                BorderThickness = new Thickness(0),
+            };
+            _markdown.TextChanged += (_, _) => _owner.OnChanged();
+            body = _markdown;
+        }
+
+        var panel = new StackPanel { Spacing = 4 };
+        panel.Children.Add(header);
+        panel.Children.Add(body);
+        panel.Children.Add(_output);
+        Child = panel;
+    }
+
+    public bool IsCode { get; }
+
+    public string Source => _code?.Text ?? _markdown?.Text ?? "";
+
+    /// <summary>The cell's position in the notebook.</summary>
+    public int Index => _owner.Cells.ToList().IndexOf(this);
+
+    /// <summary>Sets the code, for the smoke test.</summary>
+    internal void SetSource(string text)
+    {
+        if (_code is not null)
+        {
+            _code.Text = text;
+        }
+        else if (_markdown is not null)
+        {
+            _markdown.Text = text;
+        }
+    }
+
+    /// <summary>The last outcome shown under the cell, or null.</summary>
+    public RunOutcome? Outcome { get; private set; }
+
+    public NotebookCellText ToCellText() => new(IsCode, Source, string.IsNullOrWhiteSpace(_name.Text) ? null : _name.Text.Trim());
+
+    public void FocusEditor()
+    {
+        if (_code is not null)
+        {
+            _code.Focus();
+        }
+        else
+        {
+            _markdown?.Focus();
+        }
+    }
+
+    /// <summary>Marks the cell as running.</summary>
+    public void BeginRun()
+    {
+        _counter.Text = "[*]";
+        _output.Children.Clear();
+    }
+
+    /// <summary>Shows what the cell's run printed, its value (text, or a picture for charts) or its error.</summary>
+    public void ShowOutcome(RunOutcome outcome, int count)
+    {
+        Outcome = outcome;
+        _counter.Text = $"[{count}]";
+        _output.Children.Clear();
+        if (outcome.Output.Length > 0)
+        {
+            _output.Children.Add(OutputText(outcome.Output.TrimEnd('\n'), Brushes.Black));
+        }
+
+        if (outcome.Error is { } error)
+        {
+            _output.Children.Add(OutputText(error.TrimEnd('\n'), new SolidColorBrush(Color.FromRgb(0xB3, 0x1D, 0x28))));
+        }
+        else if (outcome.Png is { } png)
+        {
+            using var stream = new MemoryStream(png);
+            var bitmap = new Bitmap(stream);
+            _output.Children.Add(new Image { Source = bitmap, Stretch = Stretch.Uniform, MaxHeight = 420, HorizontalAlignment = HorizontalAlignment.Left });
+        }
+        else if (outcome.Html is not null)
+        {
+            _output.Children.Add(OutputText("(report shown in Reports)", Brushes.Gray));
+        }
+        else if (outcome.Display is { } display)
+        {
+            _output.Children.Add(OutputText(display.TrimEnd('\n'), Brushes.Black));
+        }
+    }
+
+    private static SelectableTextBlock OutputText(string text, IBrush brush) => new()
+    {
+        Text = text,
+        FontFamily = NotebookView.Mono,
+        FontSize = 12.5,
+        Foreground = brush,
+        TextWrapping = TextWrapping.NoWrap,
+    };
+
+    private async void OnKeyDown(object? sender, KeyEventArgs e)
+    {
+        bool command = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        if (e.Key == Key.Enter && (e.KeyModifiers == KeyModifiers.Shift || command))
+        {
+            e.Handled = true;
+            await _owner.RunAsync(this, moveNext: e.KeyModifiers == KeyModifiers.Shift);
+        }
+    }
+}

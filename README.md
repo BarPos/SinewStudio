@@ -4,7 +4,7 @@ Sinew Studio is a desktop IDE for [Sinew](https://github.com/BarPos/Sinew), the 
 
 It runs on the six platforms Sinew ships for: Windows x64 and Arm64, macOS on Apple silicon and Intel, and Linux x64 and Arm64. Each is one native program built with .NET 10 Native AOT.
 
-> **Status:** early. M0, the spike that proves the UI stack on every platform, is done; M1, the editor and console, is under way. See [ROADMAP.md](ROADMAP.md) for what comes next.
+> **Status:** early. M0, the spike that proves the UI stack on every platform, is done; M1, the editor and console, is done; M2, data, reports and notebooks, and M3, AI agents, are under way. See [ROADMAP.md](ROADMAP.md) for what comes next.
 
 ## What works now
 
@@ -14,6 +14,9 @@ It runs on the six platforms Sinew ships for: Windows x64 and Arm64, macOS on Ap
 - A console session that keeps its bindings between runs, like the Sinew REPL.
 - **Ctrl+Enter** (**Cmd+Enter** on macOS) runs the line or the selection; **Ctrl+Shift+Enter** runs the whole file.
 - What a run prints shows in the console as it happens. **Esc** or **Stop** stops a long run before its next statement; bindings made before that stay.
+- Notebooks (`.snwnb`): Markdown text and Sinew code cells in one file. Each code cell runs in the console session with its output under it; **Render** saves the whole notebook as an HTML page next to it.
+- The Environment pane lists every name the session has bound, with its type, unit and a short preview. **View** (or a double click) opens a table's rows in a grid next to the editor.
+- The Agent pane chats with an AI agent over the [Agent Client Protocol](https://agentclientprotocol.com). Claude is the default (it needs Node.js for `npx`, and signs in with your own Claude account, so its use counts against your plan); any other ACP agent works by its command. The agent runs Sinew in your console session, so you see its code and results in the console, Plots and Environment panes; it reads the reference through `sinew mcp`, and it edits the open file in the editor only after asking.
 - Charts appear in the Plots pane, drawn by Sinew's own renderer, with back and forward through the last 50 and Save PNG.
 - Reports and charts as HTML in the Reports pane, through the system web view.
 - Panes can be moved, tabbed, pinned and floated.
@@ -54,6 +57,7 @@ The Reports pane uses WPE WebKit when it is installed. With only WebKitGTK (for 
 | Window, controls, themes | [Avalonia 12](https://avaloniaui.net) |
 | Editor and syntax colours | [AvaloniaEdit](https://github.com/AvaloniaUI/AvaloniaEdit) with TextMate |
 | Movable panes | [Dock](https://github.com/wieslawsoltes/Dock) |
+| Data viewer | [Avalonia DataGrid](https://github.com/AvaloniaUI/Avalonia.Controls.DataGrid) |
 | Reports pane | Avalonia's NativeWebView (WebView2, WKWebView, WPE WebKit or WebKitGTK) |
 | Running code, charts | [BarPos.Sinew.Runtime](https://www.nuget.org/packages/BarPos.Sinew.Runtime), the Sinew engine |
 

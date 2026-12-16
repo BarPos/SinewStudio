@@ -128,6 +128,10 @@ internal sealed class ConsoleView : DockPanel
         {
             text.Append("(chart shown in Plots)\n");
         }
+        else if (outcome.Html is not null)
+        {
+            text.Append("(report shown in Reports)\n");
+        }
         else if (outcome.Display is not null)
         {
             text.Append(outcome.Display.TrimEnd()).Append('\n');
