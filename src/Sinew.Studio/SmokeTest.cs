@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using Sinew.Studio.Editor;
 using Sinew.Studio.Lsp;
 using Sinew.Studio.Session;
+using Sinew.Studio.Views;
 using TextMateSharp.Grammars;
 using TextMateSharp.Registry;
 
@@ -57,6 +58,26 @@ internal static class SmokeTest
             bool isPng = chart.Png is { Length: > 8 } png && png[1] == (byte)'P' && png[2] == (byte)'N' && png[3] == (byte)'G';
             Check("chart rendered to PNG", isPng, chart.Error ?? $"{chart.Png?.Length ?? 0} bytes");
             Check("plots pane shows it", window.PlotsPane.Current is not null && window.PlotsPane.Count == 2);
+            await window.RunAsync($"points = read csv \"{csv}\"");
+            Check("environment pane", window.EnvironmentPane.Bindings.Any(b => b.Name == "points" && b.Type == "table"), string.Join(", ", window.EnvironmentPane.Bindings.Select(b => b.Name)));
+            var grid = await window.ViewTableAsync("points");
+            Check("data viewer", grid is { RowCount: 4 } && grid.ColumnNames.SequenceEqual(["a", "b"]), $"{grid?.RowCount} rows");
+            RunOutcome explained = await window.RunAsync("explain points");
+            RunOutcome why = await window.RunAsync("why points[2]");
+            Check("explain and why", explained.Success && why.Success && explained.Output.Contains("points.csv", StringComparison.Ordinal), explained.Error ?? why.Error ?? "");
+            var asking = window.RunAsync("who = ask(\"Your name?\")\n\"Hello, {who}\"");
+            QuestionDialog? question = null;
+            for (int i = 0; i < 100 && question is null; i++)
+            {
+                await Task.Delay(50);
+                question = window.OwnedWindows.OfType<QuestionDialog>().FirstOrDefault();
+            }
+
+            question?.Answer("Ada");
+            RunOutcome asked = await asking;
+            Check("question dialog", question?.Prompt == "Your name?" && asked.Display?.Contains("Hello, Ada", StringComparison.Ordinal) == true, asked.Error ?? asked.Display ?? "no dialog");
+            RunOutcome report = await window.RunAsync("report \"Smoke\" do\n  text \"Made in Studio.\"\nend");
+            Check("report HTML", report.Png is null && report.Html?.Contains("Made in Studio.", StringComparison.Ordinal) == true, report.Error ?? $"{report.Html?.Length ?? 0} characters");
             Check("console transcript", window.ConsolePane.Transcript.Contains("> 0.1 + 0.2 == 0.3", StringComparison.Ordinal));
 
             // The bundled sinew runs the language server. A build without it (BundleSinew=false) only reports it.
@@ -103,6 +124,53 @@ internal static class SmokeTest
             if (!OperatingSystem.IsLinux())
             {
                 Check("web view set up", !window.ReportsPane.WebViewStatus.StartsWith("unavailable", StringComparison.Ordinal), window.ReportsPane.WebViewStatus);
+            }
+
+            // Notebooks: open one, run its cells in the session, edit, save and render it to HTML.
+            string notebookFile = Path.Combine(folder, "points.snwnb");
+            await File.WriteAllTextAsync(notebookFile, $"---\ntitle: Points\n---\n# Points\n\n```sinew load\nnb = read csv \"{csv}\"\nnb | count\n```\n\n```sinew\nchart(nb, x: a, y: b) + line()\n```\n");
+            await window.OpenFileAsync(notebookFile);
+            var notebook = window.NotebookPane;
+            Check("notebook opens", window.IsNotebookOpen && notebook.Cells.Count == 3 && notebook.CodeCells.Count() == 2 && notebook.NotebookTitle == "Points", $"{notebook.Cells.Count} cells");
+            clock.Restart();
+            await window.RunAllCellsAsync();
+            var cells = notebook.CodeCells.ToList();
+            Check("notebook cells run", cells[0].Outcome?.Display?.Trim() == "4" && cells[1].Outcome?.Png is { Length: > 8 }, cells[0].Outcome?.Error ?? cells[1].Outcome?.Error ?? cells[0].Outcome?.Display ?? "");
+            Console.WriteLine($"info  notebook run all: {clock.ElapsedMilliseconds} ms");
+            var added = notebook.AddCell(new Notebooks.NotebookCellText(true, ""), focus: false);
+            added.SetSource("nb | where b > 3 | count");
+            await window.RunCellAsync(added);
+            Check("notebook new cell", added.Outcome?.Display?.Trim() == "2", added.Outcome?.Error ?? added.Outcome?.Display ?? "");
+            await window.SaveFileAsync(notebookFile);
+            string savedNotebook = await File.ReadAllTextAsync(notebookFile);
+            Check("notebook saved", savedNotebook.StartsWith("---\ntitle: Points\n---\n", StringComparison.Ordinal) && savedNotebook.Contains("```sinew load\n", StringComparison.Ordinal) && savedNotebook.Contains("nb | where b > 3 | count\n```", StringComparison.Ordinal), savedNotebook.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            string? page = await window.RenderNotebookAsync();
+            string pageText = page is null ? "" : await File.ReadAllTextAsync(page);
+            Check("notebook rendered", pageText.Contains("<svg", StringComparison.Ordinal) && pageText.Contains("nb | where b &gt; 3 | count", StringComparison.Ordinal), page ?? "no page");
+
+            // The agent pane, against the scripted agent built into sinew-studio: a reply, a tool call, a file
+            // read, a permission question and an edit of the open notebook.
+            window.ShowAgentPane();
+            var agent = window.AgentPane;
+            bool connected = await agent.ConnectAsync($"\"{Environment.ProcessPath}\" {Agents.FakeAgent.Option}");
+            Check("agent connects", connected && agent.Session?.AgentName == "fake-agent 1.0", agent.StatusText);
+            if (connected)
+            {
+                var turn = agent.SendAsync("hello");
+                for (int i = 0; i < 100 && agent.PendingPermission is null && !turn.IsCompleted; i++)
+                {
+                    await Task.Delay(100);
+                }
+
+                Check("agent asks permission", agent.PendingPermission?.Title == "Edit points.snwnb", agent.PendingPermission?.Title ?? "no question");
+                agent.AnswerPermission("allow");
+                string? reason = await turn.WaitAsync(TimeSpan.FromSeconds(20));
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                string transcript = agent.Transcript;
+                Check("agent reply and tool call", reason == "end_turn" && transcript.Contains("You said: hello", StringComparison.Ordinal) && transcript.Contains("✓ Read the open file", StringComparison.Ordinal) && transcript.Contains("I added a comment.", StringComparison.Ordinal), reason + ": " + transcript.Replace('\n', ' '));
+                Check("agent edits the open file", window.NotebookPane.Text.Contains("# reviewed by the fake agent", StringComparison.Ordinal));
+                Check("agent runs in the console session", transcript.Contains("✓ studio_run", StringComparison.Ordinal) && transcript.Contains("42", StringComparison.Ordinal) && window.ConsolePane.Transcript.Contains("> agent_answer = 6 * 7", StringComparison.Ordinal) && window.EnvironmentPane.Bindings.Any(b => b.Name == "agent_answer"), window.EnvironmentPane.Bindings.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                await agent.DisconnectAsync();
             }
 
             // CI keeps a picture of the window from every platform.

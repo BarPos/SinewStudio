@@ -9,6 +9,16 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is [Agents.FakeAgent.Option])
+        {
+            return Agents.FakeAgent.Run();
+        }
+
+        if (args is [Agents.StudioMcpServer.BridgeOption, var port, var token])
+        {
+            return Agents.StudioMcpServer.RunBridge(port, token);
+        }
+
         StartOptions options;
         try
         {

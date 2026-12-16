@@ -105,4 +105,36 @@ public sealed class SessionHostTests : IDisposable
         Assert.Equal("1", after.Display?.Trim());
         Assert.False((await session.RunAsync("skipped", cancellationToken: TestContext.Current.CancellationToken)).Success);
     }
+
+    [Fact]
+    public async Task Lists_bindings_and_reads_tables()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_folder, "sales.csv"), "region,amount\nNorth,10.5\nSouth,\n", TestContext.Current.CancellationToken);
+        using var session = new SessionHost(_folder);
+        await session.RunAsync("sales = read csv \"sales.csv\"\nlabel = \"Q1\"", cancellationToken: TestContext.Current.CancellationToken);
+
+        var bindings = await session.GetBindingsAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(["label", "sales"], bindings.Select(b => b.Name));
+        Assert.Equal("table", bindings[1].Type);
+
+        var batch = await session.GetTableAsync("sales", TestContext.Current.CancellationToken);
+        Assert.NotNull(batch);
+        string[][] rows = Sinew.Studio.Data.ArrowText.Rows(batch, 10);
+        Assert.Equal(["North", "10.5"], rows[0]);
+        Assert.Equal(["South", ""], rows[1]);
+        Assert.Single(Sinew.Studio.Data.ArrowText.Rows(batch, 1));
+        Assert.Null(await session.GetTableAsync("label", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Reports_come_back_as_html_without_a_picture()
+    {
+        using var session = new SessionHost(_folder);
+
+        RunOutcome outcome = await session.RunAsync("report \"Q1\" do\n  text \"All paid.\"\nend", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(outcome.Success, outcome.Error);
+        Assert.Null(outcome.Png);
+        Assert.Contains("All paid.", outcome.Html, StringComparison.Ordinal);
+    }
 }

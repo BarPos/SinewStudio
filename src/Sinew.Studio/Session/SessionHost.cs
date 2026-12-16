@@ -14,7 +14,7 @@ internal sealed class SessionHost : IDisposable
     private readonly StreamingWriter _output;
     private bool _disposed;
 
-    public SessionHost(string? baseDirectory = null)
+    public SessionHost(string? baseDirectory = null, IUserInput? userInput = null)
     {
         BaseDirectory = baseDirectory ?? Environment.CurrentDirectory;
         _output = new StreamingWriter(this);
@@ -24,6 +24,7 @@ internal sealed class SessionHost : IDisposable
             AllowRebinding = true,
             TerminalWidth = 100,
             Output = _output,
+            UserInput = userInput,
         });
     }
 
@@ -44,6 +45,69 @@ internal sealed class SessionHost : IDisposable
         try
         {
             return await Task.Run(() => RunNow(code, sourceName, cancellationToken), CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Runs a notebook from the top in a fresh engine (not this session, so it shows what the file does on its own)
+    /// and saves it as a page at <paramref name="targetPath"/>, HTML or Markdown by its extension.
+    /// </summary>
+    /// <returns>The errors of the cells that failed; the page is saved either way.</returns>
+    public static Task<IReadOnlyList<SinewError>> RenderNotebookAsync(string text, string notebookPath, string targetPath)
+        => Task.Run(() =>
+        {
+            using var engine = SinewEngine.Create(new SinewOptions
+            {
+                BaseDirectory = Path.GetDirectoryName(Path.GetFullPath(notebookPath)),
+                Output = TextWriter.Null,
+                Notes = TextWriter.Null,
+            });
+            return engine.SaveNotebook(text, notebookPath, targetPath);
+        });
+
+    /// <summary>The names bound in the session, with their types and previews. Never runs a table.</summary>
+    public async Task<IReadOnlyList<SinewBinding>> GetBindingsAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return _engine.Bindings;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Checks <paramref name="code"/> against the session's bindings without running it; returns the error and the warnings.</summary>
+    public async Task<(SinewError? Error, IReadOnlyList<SinewError> Warnings)> CheckAsync(string code, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var error = _engine.CheckCode(code, "<agent>");
+            return (error, _engine.Warnings);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>The rows of the table bound to <paramref name="name"/>, running it if needed; null when it is not a table.</summary>
+    public async Task<Apache.Arrow.RecordBatch?> GetTableAsync(string name, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => _engine.GetTable(name), CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {
@@ -76,24 +140,22 @@ internal sealed class SessionHost : IDisposable
             return new RunOutcome(code, printed, result.Display, null, null, null, table.Length, table.ColumnCount);
         }
 
-        byte[]? png = null;
-        string? html = null;
-        if (result.Display is not null)
-        {
-            // Only pictures (charts) have a PNG form; Render says so by throwing for anything else.
-            try
-            {
-                png = _engine.Render(result, OutputFormat.Png);
-                html = System.Text.Encoding.UTF8.GetString(_engine.Render(result, OutputFormat.Html));
-            }
-            catch (InvalidOperationException)
-            {
-                png = null;
-                html = null;
-            }
-        }
-
+        // Charts have a PNG and an HTML form, reports only HTML; Render says a value has no such form by throwing.
+        byte[]? png = result.Display is null ? null : TryRender(result, OutputFormat.Png);
+        string? html = result.Display is null ? null : TryRender(result, OutputFormat.Html) is { } bytes ? System.Text.Encoding.UTF8.GetString(bytes) : null;
         return new RunOutcome(code, printed, result.Display, null, png, html, null, null);
+    }
+
+    private byte[]? TryRender(SinewResult result, OutputFormat format)
+    {
+        try
+        {
+            return _engine.Render(result, format);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Keeps what the current run prints, and passes each piece on as it comes.</summary>

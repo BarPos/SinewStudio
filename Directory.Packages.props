@@ -14,6 +14,7 @@
     <PackageVersion Include="Dock.Avalonia" Version="12.2.0" />
     <PackageVersion Include="Dock.Avalonia.Themes.Fluent" Version="12.2.0" />
     <PackageVersion Include="Dock.Model.Avalonia" Version="12.2.0" />
+    <PackageVersion Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
 
     <!-- The Sinew engine, the same version as the sinew binary that Studio bundles (SinewRelease in Directory.Build.props). -->
     <PackageVersion Include="BarPos.Sinew.Runtime" Version="$(SinewRuntimeVersion)" />

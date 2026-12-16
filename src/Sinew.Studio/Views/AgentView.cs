@@ -1,0 +1,406 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.LogicalTree;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Sinew.Studio.Agents;
+
+namespace Sinew.Studio.Views;
+
+/// <summary>
+/// The Agent pane: a chat with an AI agent over the Agent Client Protocol. Claude is the default, through the
+/// claude-agent-acp adapter, which uses the person's own Claude sign-in and plan limits. The agent gets the Sinew
+/// MCP server, so it can run Sinew in its own session, and it reads and edits the file open in the editor
+/// through Studio, after asking.
+/// </summary>
+internal sealed class AgentView : DockPanel
+{
+    private readonly TextBox _command;
+    private readonly Button _connect;
+    private readonly TextBlock _status;
+    private readonly StackPanel _items = new() { Spacing = 6, Margin = new Thickness(8) };
+    private readonly ScrollViewer _scroller;
+    private readonly TextBox _prompt;
+    private readonly Button _send;
+    private readonly Button _stop;
+    private readonly CheckBox _includeFile;
+    private readonly Dictionary<string, (Border Box, TextBlock Title, SelectableTextBlock Detail)> _tools = new(StringComparer.Ordinal);
+    private SelectableTextBlock? _reply;
+    private bool _replyIsThought;
+    private TaskCompletionSource<string?>? _permission;
+    private StackPanel? _permissionCard;
+
+    public AgentView()
+    {
+        _command = new TextBox { Text = AgentSettings.LoadCommand(), FontSize = 12, MinWidth = 120 };
+        ToolTip.SetTip(_command, "The command that starts the agent. It must speak the Agent Client Protocol on standard input and output.");
+        _connect = new Button { Content = "Connect", Padding = new Thickness(8, 2) };
+        _connect.Click += async (_, _) => await ToggleAsync();
+        var top = new DockPanel { Margin = new Thickness(6, 6, 6, 0) };
+        SetDock(_connect, Avalonia.Controls.Dock.Right);
+        top.Children.Add(_connect);
+        top.Children.Add(_command);
+        _status = new TextBlock { Text = "Not connected. Connect starts Claude with your own Claude sign-in.", FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4) };
+        var header = new StackPanel();
+        header.Children.Add(top);
+        header.Children.Add(_status);
+        SetDock(header, Avalonia.Controls.Dock.Top);
+        Children.Add(header);
+
+        _prompt = new TextBox
+        {
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MaxHeight = 140,
+            PlaceholderText = "Ask the agent. Enter sends, Shift+Enter starts a new line.",
+        };
+        _prompt.AddHandler(KeyDownEvent, OnPromptKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        _send = new Button { Content = "Send", IsEnabled = false, Padding = new Thickness(8, 2) };
+        _send.Click += async (_, _) => await SendAsync();
+        _stop = new Button { Content = "Stop", IsEnabled = false, Padding = new Thickness(8, 2) };
+        _stop.Click += async (_, _) => await StopAsync();
+        _includeFile = new CheckBox { Content = "Include the open file", IsChecked = true, FontSize = 12 };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        buttons.Children.Add(_send);
+        buttons.Children.Add(_stop);
+        buttons.Children.Add(_includeFile);
+        var bottom = new StackPanel { Spacing = 4, Margin = new Thickness(6) };
+        bottom.Children.Add(_prompt);
+        bottom.Children.Add(buttons);
+        SetDock(bottom, Avalonia.Controls.Dock.Bottom);
+        Children.Add(bottom);
+
+        _scroller = new ScrollViewer { Content = _items, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        Children.Add(_scroller);
+    }
+
+    private StudioMcpServer? _mcp;
+
+    /// <summary>The console session the agent's studio_* tools work on; set by the window.</summary>
+    public IStudioTools? Tools { get; set; }
+
+    /// <summary>The editor side of the agent's requests; set by the window.</summary>
+    public IAgentHost? Host { get; set; }
+
+    /// <summary>The folder the agent works in: the open file's folder.</summary>
+    public Func<string>? Folder { get; set; }
+
+    /// <summary>The file open in the editor, or null.</summary>
+    public Func<string?>? OpenFile { get; set; }
+
+    public AgentSession? Session { get; private set; }
+
+    public bool IsBusy { get; private set; }
+
+    /// <summary>Everything the pane shows, as text, for the smoke test.</summary>
+    public string Transcript => string.Join("\n", _items.GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text));
+
+    /// <summary>The permission question waiting for an answer, or null.</summary>
+    public AgentPermissionRequest? PendingPermission { get; private set; }
+
+    public string StatusText => _status.Text ?? "";
+
+    private async Task ToggleAsync()
+    {
+        if (Session is not null)
+        {
+            await DisconnectAsync();
+        }
+        else
+        {
+            await ConnectAsync(_command.Text ?? "", remember: true);
+        }
+    }
+
+    /// <summary>Starts the agent and opens a session; false (with the reason in the status line) when it cannot.</summary>
+    /// <param name="command">The command that starts the agent.</param>
+    /// <param name="remember">Save the command in the settings once it works, as the Connect button does.</param>
+    public async Task<bool> ConnectAsync(string command, bool remember = false)
+    {
+        if (Host is null || Folder is null)
+        {
+            return false;
+        }
+
+        command = command.Trim();
+        _connect.IsEnabled = false;
+        SetStatus($"Starting {command}…");
+        try
+        {
+            var servers = new List<AgentMcpServer>();
+            if (Tools is not null)
+            {
+                _mcp ??= new StudioMcpServer(Tools);
+                var (bridge, args) = _mcp.BridgeCommand;
+                servers.Add(new AgentMcpServer("sinew-studio", bridge, args));
+            }
+
+            if (Lsp.SinewLocator.Find() is { } sinew)
+            {
+                servers.Add(new AgentMcpServer("sinew", sinew, ["mcp"]));
+            }
+
+            var session = await AgentSession.StartAsync(command, Folder(), servers, Host);
+            session.TextReceived += (text, thought) => Dispatcher.UIThread.Post(() => AppendText(text, thought));
+            session.ToolCallChanged += call => Dispatcher.UIThread.Post(() => ShowToolCall(call));
+            session.Closed += () => Dispatcher.UIThread.Post(() =>
+            {
+                if (Session == session)
+                {
+                    Session = null;
+                    SetStatus("The agent stopped.");
+                    UpdateButtons();
+                }
+            });
+            Session = session;
+            if (remember && Environment.GetEnvironmentVariable(AgentSettings.Variable) is null)
+            {
+                AgentSettings.SaveCommand(command);
+            }
+
+            SetStatus($"Connected to {session.AgentName} in {Folder()}");
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or AcpException or System.ComponentModel.Win32Exception or ArgumentException)
+        {
+            SetStatus($"Could not start the agent: {ex.Message}" + (ex is System.ComponentModel.Win32Exception ? "\nThe default agent needs Node.js (npx) on the PATH." : ""));
+            return false;
+        }
+        finally
+        {
+            _connect.IsEnabled = true;
+            UpdateButtons();
+        }
+    }
+
+    public async Task DisconnectAsync()
+    {
+        if (Session is { } session)
+        {
+            Session = null;
+            _permission?.TrySetResult(null);
+            await session.DisposeAsync();
+            if (_mcp is { } mcp)
+            {
+                _mcp = null;
+                await mcp.DisposeAsync();
+            }
+
+            SetStatus("Disconnected.");
+            UpdateButtons();
+        }
+    }
+
+    /// <summary>Sends the prompt box's text; returns the agent's stop reason, or null when nothing was sent.</summary>
+    public async Task<string?> SendAsync(string? text = null)
+    {
+        text ??= _prompt.Text;
+        if (Session is not { } session || IsBusy || string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        _prompt.Text = "";
+        AddBubble(text.Trim());
+        _reply = null;
+        IsBusy = true;
+        UpdateButtons();
+        SetStatus("The agent is working… (Stop ends its turn)");
+        try
+        {
+            var files = _includeFile.IsChecked == true && OpenFile?.Invoke() is { } file ? new[] { file } : [];
+            string reason = await session.PromptAsync(text.Trim(), files);
+            SetStatus(reason switch
+            {
+                "end_turn" => $"Connected to {session.AgentName}",
+                "cancelled" => "Stopped.",
+                "refusal" => "The agent declined.",
+                _ => $"The agent stopped: {reason.Replace('_', ' ')}",
+            });
+            return reason;
+        }
+        catch (Exception ex) when (ex is AcpException or IOException or InvalidOperationException)
+        {
+            SetStatus("The agent returned an error: " + ex.Message);
+            return "error";
+        }
+        finally
+        {
+            IsBusy = false;
+            _reply = null;
+            UpdateButtons();
+        }
+    }
+
+    private async Task StopAsync()
+    {
+        _permission?.TrySetResult(null);
+        if (Session is { } session)
+        {
+            await session.CancelAsync();
+        }
+    }
+
+    /// <summary>Shows the agent's question with its options and waits for the person to pick one.</summary>
+    public Task<string?> AskPermissionAsync(AgentPermissionRequest request)
+    {
+        var answer = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Dispatcher.UIThread.Post(() =>
+        {
+            _permission?.TrySetResult(null);
+            _permission = answer;
+            PendingPermission = request;
+            var card = new StackPanel { Spacing = 4 };
+            card.Children.Add(new TextBlock { Text = request.Title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
+            if (request.Detail is { } detail)
+            {
+                card.Children.Add(new SelectableTextBlock { Text = detail, FontFamily = NotebookView.Mono, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            }
+
+            var options = new WrapPanel();
+            foreach (var option in request.Options)
+            {
+                var button = new Button { Content = option.Name, Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(8, 2) };
+                button.Click += (_, _) => AnswerPermission(option.Id);
+                options.Children.Add(button);
+            }
+
+            card.Children.Add(options);
+            _permissionCard = card;
+            _items.Children.Add(new Border
+            {
+                Child = card,
+                Padding = new Thickness(8),
+                CornerRadius = new CornerRadius(4),
+                Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xF4, 0xCE)),
+            });
+            _reply = null;
+            ScrollToEnd();
+            SetStatus("The agent is waiting for your answer.");
+        });
+        return answer.Task;
+    }
+
+    /// <summary>Answers the waiting permission question with the option <paramref name="optionId"/>.</summary>
+    public void AnswerPermission(string? optionId)
+    {
+        if (_permission is not { } waiting || PendingPermission is not { } request)
+        {
+            return;
+        }
+
+        _permission = null;
+        PendingPermission = null;
+        if (_permissionCard is { } card)
+        {
+            card.Children[^1] = new TextBlock
+            {
+                Text = optionId is null ? "No answer" : "You chose: " + request.Options.FirstOrDefault(o => o.Id == optionId)?.Name,
+                Opacity = 0.7,
+                FontSize = 12,
+            };
+        }
+
+        SetStatus("The agent is working…");
+        waiting.TrySetResult(optionId);
+    }
+
+    private void AddBubble(string text)
+    {
+        _items.Children.Add(new Border
+        {
+            Child = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+            Padding = new Thickness(8, 6),
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(Color.FromRgb(0xE8, 0xF0, 0xFE)),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            MaxWidth = 520,
+        });
+        ScrollToEnd();
+    }
+
+    private void AppendText(string text, bool thought)
+    {
+        if (_reply is null || _replyIsThought != thought)
+        {
+            _reply = new SelectableTextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                Opacity = thought ? 0.6 : 1,
+                FontStyle = thought ? FontStyle.Italic : FontStyle.Normal,
+            };
+            _replyIsThought = thought;
+            _items.Children.Add(_reply);
+        }
+
+        _reply.Text += text;
+        ScrollToEnd();
+    }
+
+    private void ShowToolCall(AgentToolCall call)
+    {
+        if (!_tools.TryGetValue(call.Id, out var row))
+        {
+            var title = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+            var detail = new SelectableTextBlock { FontFamily = NotebookView.Mono, FontSize = 11.5, TextWrapping = TextWrapping.NoWrap, IsVisible = false, MaxHeight = 240 };
+            var panel = new StackPanel { Spacing = 2 };
+            panel.Children.Add(title);
+            panel.Children.Add(detail);
+            var box = new Border
+            {
+                Child = panel,
+                Padding = new Thickness(6, 4),
+                BorderThickness = new Thickness(2, 0, 0, 0),
+                BorderBrush = Brushes.SteelBlue,
+                Margin = new Thickness(4, 0, 0, 0),
+            };
+            row = (box, title, detail);
+            _tools[call.Id] = row;
+            _items.Children.Add(box);
+            _reply = null;
+        }
+
+        string name = call.Title.Length > 0 ? call.Title : row.Title.Tag as string ?? "Tool";
+        row.Title.Tag = name;
+        string status = call.Status switch
+        {
+            "completed" => "✓",
+            "failed" => "✗",
+            "in_progress" => "…",
+            "pending" => "…",
+            _ => row.Title.Text?.Split(' ')[0] ?? "…",
+        };
+        row.Title.Text = $"{status} {name}";
+        if (call.Detail is { } text)
+        {
+            row.Detail.Text = text.Length > 4000 ? text[..4000] + "\n…" : text;
+            row.Detail.IsVisible = true;
+        }
+
+        ScrollToEnd();
+    }
+
+    private void ScrollToEnd() => Dispatcher.UIThread.Post(() => _scroller.ScrollToEnd(), DispatcherPriority.Background);
+
+    private void SetStatus(string text) => _status.Text = text;
+
+    private void UpdateButtons()
+    {
+        bool connected = Session is not null;
+        _connect.Content = connected ? "Disconnect" : "Connect";
+        _command.IsEnabled = !connected;
+        _send.IsEnabled = connected && !IsBusy;
+        _stop.IsEnabled = connected && IsBusy;
+    }
+
+    private async void OnPromptKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
+        {
+            e.Handled = true;
+            await SendAsync();
+        }
+    }
+}
