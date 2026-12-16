@@ -62,6 +62,50 @@ public sealed class SessionHostTests : IDisposable
     }
 
     [Fact]
+    public async Task Charts_that_show_draws_come_out_as_pictures()
+    {
+        File.WriteAllText(Path.Combine(_folder, "sales.csv"), "month,total\n1,10\n2,20\n3,15\n");
+        using var session = new SessionHost(_folder);
+        var shown = new List<byte[]>();
+        var streamed = new System.Text.StringBuilder();
+        session.PictureShown += shown.Add;
+        session.OutputWritten += text => streamed.Append(text);
+
+        RunOutcome outcome = await session.RunAsync(
+            "sales = read csv \"sales.csv\"\nshow chart(sales, x: month, y: total) + line()\nshow \"between\"\nshow chart(sales, x: month, y: total) + points()\n1 + 1",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(outcome.Success, outcome.Error);
+        Assert.Equal(2, outcome.Pictures.Count);
+        Assert.Equal(2, shown.Count);
+        Assert.All(outcome.Pictures, png => Assert.Equal(0x89, png[0]));
+        Assert.DoesNotContain('\u001b', outcome.Output);
+        Assert.Equal(2, outcome.Output.Split(SessionHost.ChartLine).Length - 1);
+        Assert.Contains("between", outcome.Output);
+        Assert.Equal(outcome.Output, streamed.ToString());
+        Assert.Equal("2", outcome.Display?.Trim());
+    }
+
+    [Fact]
+    public void Pictures_split_across_writes_are_held_until_they_end()
+    {
+        byte[] png = [0x89, 0x50, 0x4E, 0x47, 1, 2, 3];
+        string data = Convert.ToBase64String(png);
+        string picture = $"\u001b_Ga=T,f=100,m=1;{data[..4]}\u001b\\\u001b_Gm=0;{data[4..]}\u001b\\";
+        var found = new List<byte[]>();
+
+        string first = KittyPictures.Extract("before " + picture[..10], found, out int held);
+        Assert.Equal("before ", first);
+        Assert.Equal(10, held);
+        Assert.Empty(found);
+
+        string whole = KittyPictures.Extract(picture[..10] + picture[10..] + "\nafter\u001b", found, out held);
+        Assert.Equal(SessionHost.ChartLine + "\nafter", whole);
+        Assert.Equal(1, held);
+        Assert.Equal(png, Assert.Single(found));
+    }
+
+    [Fact]
     public async Task Tables_report_their_size()
     {
         await File.WriteAllTextAsync(Path.Combine(_folder, "points.csv"), "a,b\n1,2\n2,4\n3,3\n", TestContext.Current.CancellationToken);

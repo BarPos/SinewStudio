@@ -11,19 +11,22 @@ It runs on the six platforms Sinew ships for: Windows x64 and Arm64, macOS on Ap
 - An editor with Sinew syntax colours, from the same TextMate grammar as the VS Code extension.
 - Errors and warnings underlined as you type, completion, hover and Format (**Shift+Alt+F**), from `sinew lsp`, the language server the VS Code extension uses. The status bar counts the problems.
 - **Ctrl+O** opens a `.snw` file, **Ctrl+S** saves it (formatted), **Ctrl+Shift+S** saves it under another name.
+- **Folder** (**Ctrl+Shift+O**) opens a folder as the project. The Files pane lists it; a double click opens a script or notebook. When a file changes on disk, the editor shows the change at once (Ctrl+Z undoes it); with unsaved changes it asks first.
+- A light and a dark theme; the button at the right of the toolbar switches between them and following the system.
 - A console session that keeps its bindings between runs, like the Sinew REPL.
 - **Ctrl+Enter** (**Cmd+Enter** on macOS) runs the line or the selection; **Ctrl+Shift+Enter** runs the whole file.
 - What a run prints shows in the console as it happens. **Esc** or **Stop** stops a long run before its next statement; bindings made before that stay.
 - Notebooks (`.snwnb`): Markdown text and Sinew code cells in one file. Each code cell runs in the console session with its output under it; **Render** saves the whole notebook as an HTML page next to it.
 - The Environment pane lists every name the session has bound, with its type, unit and a short preview. **View** (or a double click) opens a table's rows in a grid next to the editor.
-- The Agent pane chats with an AI agent over the [Agent Client Protocol](https://agentclientprotocol.com). Claude is the default (it needs Node.js for `npx`, and signs in with your own Claude account, so its use counts against your plan); any other ACP agent works by its command. The agent runs Sinew in your console session, so you see its code and results in the console, Plots and Environment panes; it reads the reference through `sinew mcp`, and it edits the open file in the editor only after asking.
-- Charts appear in the Plots pane, drawn by Sinew's own renderer, with back and forward through the last 50 and Save PNG.
+- The Agent pane chats with an AI agent over the [Agent Client Protocol](https://agentclientprotocol.com). Claude is the default (it needs Node.js for `npx`, and signs in with your own Claude account, so its use counts against your plan); any other ACP agent works by its command. The agent runs Sinew in your console session, so you see its code and results in the console, Plots and Environment panes; it reads the reference through `sinew mcp`, and its edits appear in the editor as it makes them. It may change files in the project folder, or only the open file when no folder is open; Studio turns down its requests for any other file.
+- Charts appear in the Plots pane, drawn by Sinew's own renderer, with back and forward through the last 50 and Save PNG. Every chart a run draws goes there: those from `show` lines and the run's own value. In notebooks they also show under the cell.
 - Reports and charts as HTML in the Reports pane, through the system web view.
 - Panes can be moved, tabbed, pinned and floated.
 
 ```sh
 sinew-studio                 # opens an empty editor with a short example
 sinew-studio report.snw      # opens a file; relative file names in it are read from its folder
+sinew-studio ~/work/sales    # opens a folder as the project
 sinew-studio --version
 ```
 

@@ -21,6 +21,9 @@ internal sealed record RunOutcome(
 {
     public bool Success => Error is null;
 
+    /// <summary>The charts that show drew during the run, as PNGs, in order. The value's own chart is in <see cref="Png"/>.</summary>
+    public IReadOnlyList<byte[]> Pictures { get; init; } = [];
+
     /// <summary>Whether the run was cancelled before it finished.</summary>
     public bool Cancelled { get; init; }
 }

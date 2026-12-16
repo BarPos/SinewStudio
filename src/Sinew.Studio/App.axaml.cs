@@ -9,7 +9,11 @@ public sealed partial class App : Application
     /// <summary>The command line, set by Main before Avalonia starts.</summary>
     internal static StartOptions Options { get; set; } = new();
 
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        RequestedThemeVariant = StudioSettings.Variant(StudioSettings.Theme);
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {

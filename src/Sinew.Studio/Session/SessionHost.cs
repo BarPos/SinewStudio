@@ -23,6 +23,8 @@ internal sealed class SessionHost : IDisposable
             BaseDirectory = BaseDirectory,
             AllowRebinding = true,
             TerminalWidth = 100,
+            // show draws charts as PNGs in the kitty protocol; the writer takes them out of the text for Plots.
+            TerminalGraphics = "kitty",
             Output = _output,
             UserInput = userInput,
         });
@@ -30,6 +32,12 @@ internal sealed class SessionHost : IDisposable
 
     /// <summary>The text a run prints, as it prints it. Raised on the worker thread.</summary>
     public event Action<string>? OutputWritten;
+
+    /// <summary>A chart that show drew while a run went on, as a PNG. Raised on the worker thread.</summary>
+    public event Action<byte[]>? PictureShown;
+
+    /// <summary>The line the console and notebooks show where show drew a chart.</summary>
+    public const string ChartLine = "(chart shown in Plots)";
 
     /// <summary>The message a cancelled run reports as its error.</summary>
     public const string CancelledMessage = "The run was cancelled.";
@@ -126,24 +134,27 @@ internal sealed class SessionHost : IDisposable
         }
         catch (OperationCanceledException)
         {
-            return new RunOutcome(code, _output.Stop(), null, CancelledMessage, null, null, null, null) { Cancelled = true };
+            var (stopped, stoppedPictures) = _output.Stop();
+            return new RunOutcome(code, stopped, null, CancelledMessage, null, null, null, null) { Cancelled = true, Pictures = stoppedPictures };
         }
 
-        string printed = _output.Stop();
+        var (printed, pictures) = _output.Stop();
         if (!result.Success)
         {
-            return new RunOutcome(code, printed, null, result.Error!.Formatted, null, null, null, null);
+            return new RunOutcome(code, printed, null, result.Error!.Formatted, null, null, null, null) { Pictures = pictures };
         }
 
         if (result.AsTable() is { } table)
         {
-            return new RunOutcome(code, printed, result.Display, null, null, null, table.Length, table.ColumnCount);
+            return new RunOutcome(code, printed, result.Display, null, null, null, table.Length, table.ColumnCount) { Pictures = pictures };
         }
 
         // Charts have a PNG and an HTML form, reports only HTML; Render says a value has no such form by throwing.
         byte[]? png = result.Display is null ? null : TryRender(result, OutputFormat.Png);
         string? html = result.Display is null ? null : TryRender(result, OutputFormat.Html) is { } bytes ? System.Text.Encoding.UTF8.GetString(bytes) : null;
-        return new RunOutcome(code, printed, result.Display, null, png, html, null, null);
+        // A chart's Display is its kitty picture, which only Plots can show.
+        string? display = png is null ? result.Display : ChartLine;
+        return new RunOutcome(code, printed, display, null, png, html, null, null) { Pictures = pictures };
     }
 
     private byte[]? TryRender(SinewResult result, OutputFormat format)
@@ -158,10 +169,15 @@ internal sealed class SessionHost : IDisposable
         }
     }
 
-    /// <summary>Keeps what the current run prints, and passes each piece on as it comes.</summary>
+    /// <summary>
+    /// Keeps what the current run prints, and passes each piece on as it comes. Charts that show drew come as
+    /// kitty pictures: they are taken out of the text (a line says where they went) and raised as PNGs.
+    /// </summary>
     private sealed class StreamingWriter(SessionHost host) : TextWriter
     {
         private readonly System.Text.StringBuilder _run = new();
+        private readonly System.Text.StringBuilder _held = new();
+        private readonly List<byte[]> _pictures = [];
 
         public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
 
@@ -170,14 +186,30 @@ internal sealed class SessionHost : IDisposable
             lock (_run)
             {
                 _run.Clear();
+                _held.Clear();
+                _pictures.Clear();
             }
         }
 
-        public string Stop()
+        public (string Text, IReadOnlyList<byte[]> Pictures) Stop()
         {
+            string rest;
             lock (_run)
             {
-                return _run.ToString();
+                // A picture cut off by a cancelled run is dropped; any other held text goes out.
+                rest = KittyPictures.Extract(_held.ToString(), null, out _);
+                _held.Clear();
+                _run.Append(rest);
+            }
+
+            if (rest.Length > 0)
+            {
+                host.OutputWritten?.Invoke(rest);
+            }
+
+            lock (_run)
+            {
+                return (_run.ToString(), _pictures.ToList());
             }
         }
 
@@ -190,12 +222,27 @@ internal sealed class SessionHost : IDisposable
                 return;
             }
 
+            string text;
+            var found = new List<byte[]>();
             lock (_run)
             {
-                _run.Append(value);
+                _held.Append(value);
+                text = KittyPictures.Extract(_held.ToString(), found, out int held);
+                string keep = _held.ToString(_held.Length - held, held);
+                _held.Clear().Append(keep);
+                _run.Append(text);
+                _pictures.AddRange(found);
             }
 
-            host.OutputWritten?.Invoke(value);
+            if (text.Length > 0)
+            {
+                host.OutputWritten?.Invoke(text);
+            }
+
+            foreach (byte[] png in found)
+            {
+                host.PictureShown?.Invoke(png);
+            }
         }
 
         public override void Write(char[] buffer, int index, int count) => Write(new string(buffer, index, count));

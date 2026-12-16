@@ -17,7 +17,7 @@ internal sealed class PlotsView : DockPanel
 
     private readonly List<byte[]> _history = [];
     private readonly Image _image;
-    private readonly TextBlock _hint;
+    private readonly Control _hint;
     private readonly Button _back;
     private readonly Button _forward;
     private readonly Button _save;
@@ -26,33 +26,30 @@ internal sealed class PlotsView : DockPanel
 
     public PlotsView()
     {
-        _back = new Button { Content = "‹", Padding = new Avalonia.Thickness(10, 2) };
-        _forward = new Button { Content = "›", Padding = new Avalonia.Thickness(10, 2) };
-        _save = new Button { Content = "Save PNG", Padding = new Avalonia.Thickness(8, 2) };
+        _back = Ui.Small("‹");
+        _forward = Ui.Small("›");
+        _save = Ui.Flat("Save PNG", "Save the chart on show as a PNG file");
         ToolTip.SetTip(_back, "Previous chart");
         ToolTip.SetTip(_forward, "Next chart");
-        _position = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7, FontSize = 12 };
+        _position = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Classes = { "muted" }, Margin = new Avalonia.Thickness(4, 0) };
         _back.Click += (_, _) => GoTo(_index - 1);
         _forward.Click += (_, _) => GoTo(_index + 1);
         _save.Click += async (_, _) => await SaveAsync();
-        var bar = new StackPanel
+        var bar = new Border
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Margin = new Avalonia.Thickness(8, 6, 8, 0),
-            Children = { _back, _forward, _position, _save },
+            Classes = { "pane-bar" },
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                Children = { _back, _forward, _position, _save },
+            },
         };
         SetDock(bar, Avalonia.Controls.Dock.Top);
         Children.Add(bar);
 
-        _image = new Image { Stretch = Stretch.Uniform, IsVisible = false, Margin = new Avalonia.Thickness(8) };
-        _hint = new TextBlock
-        {
-            Text = "Charts appear here. Try a line that ends in a chart, such as\nchart(read csv \"sales.csv\", x: month, y: total) + line()",
-            Margin = new Avalonia.Thickness(12),
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.7,
-        };
+        _image = new Image { Stretch = Stretch.Uniform, IsVisible = false, Margin = new Avalonia.Thickness(12) };
+        _hint = Ui.EmptyState("No charts yet", "Charts from show and from lines that end in a chart appear here, such as\nshow chart(sales, x: month, y: total) + line()");
         Children.Add(new Panel { Children = { _hint, _image } });
         UpdateButtons();
     }

@@ -20,7 +20,7 @@ internal sealed class AgentView : DockPanel
     private readonly TextBox _command;
     private readonly Button _connect;
     private readonly TextBlock _status;
-    private readonly StackPanel _items = new() { Spacing = 6, Margin = new Thickness(8) };
+    private readonly StackPanel _items = new() { Spacing = 10, Margin = new Thickness(10, 4, 10, 10) };
     private readonly ScrollViewer _scroller;
     private readonly TextBox _prompt;
     private readonly Button _send;
@@ -34,16 +34,16 @@ internal sealed class AgentView : DockPanel
 
     public AgentView()
     {
-        _command = new TextBox { Text = AgentSettings.LoadCommand(), FontSize = 12, MinWidth = 120 };
+        _command = new TextBox { Text = AgentSettings.LoadCommand(), FontSize = 12, MinWidth = 120, Classes = { "mono" }, Margin = new Thickness(0, 0, 6, 0) };
         ToolTip.SetTip(_command, "The command that starts the agent. It must speak the Agent Client Protocol on standard input and output.");
-        _connect = new Button { Content = "Connect", Padding = new Thickness(8, 2) };
+        _connect = new Button { Content = "Connect", Classes = { "primary" }, VerticalAlignment = VerticalAlignment.Stretch };
         _connect.Click += async (_, _) => await ToggleAsync();
-        var top = new DockPanel { Margin = new Thickness(6, 6, 6, 0) };
+        var top = new DockPanel { Margin = new Thickness(8, 8, 8, 0) };
         SetDock(_connect, Avalonia.Controls.Dock.Right);
         top.Children.Add(_connect);
         top.Children.Add(_command);
-        _status = new TextBlock { Text = "Not connected. Connect starts Claude with your own Claude sign-in.", FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4) };
-        var header = new StackPanel();
+        _status = new TextBlock { Text = "Not connected. Connect starts Claude with your own Claude sign-in.", FontSize = 12, Classes = { "muted" }, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 6, 10, 8) };
+        var header = new StackPanel { Classes = { } };
         header.Children.Add(top);
         header.Children.Add(_status);
         SetDock(header, Avalonia.Controls.Dock.Top);
@@ -57,16 +57,16 @@ internal sealed class AgentView : DockPanel
             PlaceholderText = "Ask the agent. Enter sends, Shift+Enter starts a new line.",
         };
         _prompt.AddHandler(KeyDownEvent, OnPromptKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        _send = new Button { Content = "Send", IsEnabled = false, Padding = new Thickness(8, 2) };
+        _send = new Button { Content = "Send", IsEnabled = false, Classes = { "primary" } };
         _send.Click += async (_, _) => await SendAsync();
-        _stop = new Button { Content = "Stop", IsEnabled = false, Padding = new Thickness(8, 2) };
+        _stop = new Button { Content = "Stop", IsEnabled = false, Classes = { "small" } };
         _stop.Click += async (_, _) => await StopAsync();
-        _includeFile = new CheckBox { Content = "Include the open file", IsChecked = true, FontSize = 12 };
+        _includeFile = new CheckBox { Content = "Include the open file", IsChecked = true, FontSize = 12, Margin = new Thickness(6, 0, 0, 0) };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         buttons.Children.Add(_send);
         buttons.Children.Add(_stop);
         buttons.Children.Add(_includeFile);
-        var bottom = new StackPanel { Spacing = 4, Margin = new Thickness(6) };
+        var bottom = new StackPanel { Spacing = 6, Margin = new Thickness(8) };
         bottom.Children.Add(_prompt);
         bottom.Children.Add(buttons);
         SetDock(bottom, Avalonia.Controls.Dock.Bottom);
@@ -84,7 +84,7 @@ internal sealed class AgentView : DockPanel
     /// <summary>The editor side of the agent's requests; set by the window.</summary>
     public IAgentHost? Host { get; set; }
 
-    /// <summary>The folder the agent works in: the open file's folder.</summary>
+    /// <summary>The folder the agent works in: the project folder, else the open file's folder.</summary>
     public Func<string>? Folder { get; set; }
 
     /// <summary>The file open in the editor, or null.</summary>
@@ -145,6 +145,7 @@ internal sealed class AgentView : DockPanel
             var session = await AgentSession.StartAsync(command, Folder(), servers, Host);
             session.TextReceived += (text, thought) => Dispatcher.UIThread.Post(() => AppendText(text, thought));
             session.ToolCallChanged += call => Dispatcher.UIThread.Post(() => ShowToolCall(call));
+            session.Refused += path => Dispatcher.UIThread.Post(() => AppendNote($"Studio turned down {path}: the agent may only use files in {Folder()} and files open in Studio."));
             session.Closed += () => Dispatcher.UIThread.Post(() =>
             {
                 if (Session == session)
@@ -256,26 +257,20 @@ internal sealed class AgentView : DockPanel
             card.Children.Add(new TextBlock { Text = request.Title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
             if (request.Detail is { } detail)
             {
-                card.Children.Add(new SelectableTextBlock { Text = detail, FontFamily = NotebookView.Mono, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+                card.Children.Add(new SelectableTextBlock { Text = detail, FontFamily = NotebookView.Mono, FontSize = 12, TextWrapping = TextWrapping.Wrap, Classes = { "muted" } });
             }
 
-            var options = new WrapPanel();
+            var options = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
             foreach (var option in request.Options)
             {
-                var button = new Button { Content = option.Name, Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(8, 2) };
+                var button = new Button { Content = option.Name, Margin = new Thickness(0, 0, 6, 4), Classes = { option.Kind.StartsWith("allow", StringComparison.Ordinal) ? "primary" : "small" } };
                 button.Click += (_, _) => AnswerPermission(option.Id);
                 options.Children.Add(button);
             }
 
             card.Children.Add(options);
             _permissionCard = card;
-            _items.Children.Add(new Border
-            {
-                Child = card,
-                Padding = new Thickness(8),
-                CornerRadius = new CornerRadius(4),
-                Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xF4, 0xCE)),
-            });
+            _items.Children.Add(new Border { Child = card, Classes = { "permission" } });
             _reply = null;
             ScrollToEnd();
             SetStatus("The agent is waiting for your answer.");
@@ -298,7 +293,7 @@ internal sealed class AgentView : DockPanel
             card.Children[^1] = new TextBlock
             {
                 Text = optionId is null ? "No answer" : "You chose: " + request.Options.FirstOrDefault(o => o.Id == optionId)?.Name,
-                Opacity = 0.7,
+                Classes = { "muted" },
                 FontSize = 12,
             };
         }
@@ -312,12 +307,16 @@ internal sealed class AgentView : DockPanel
         _items.Children.Add(new Border
         {
             Child = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
-            Padding = new Thickness(8, 6),
-            CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(Color.FromRgb(0xE8, 0xF0, 0xFE)),
-            HorizontalAlignment = HorizontalAlignment.Right,
+            Classes = { "user-message" },
             MaxWidth = 520,
         });
+        ScrollToEnd();
+    }
+
+    private void AppendNote(string text)
+    {
+        _items.Children.Add(new TextBlock { Text = text, FontSize = 12, Classes = { "muted" }, TextWrapping = TextWrapping.Wrap });
+        _reply = null;
         ScrollToEnd();
     }
 
@@ -328,9 +327,14 @@ internal sealed class AgentView : DockPanel
             _reply = new SelectableTextBlock
             {
                 TextWrapping = TextWrapping.Wrap,
-                Opacity = thought ? 0.6 : 1,
                 FontStyle = thought ? FontStyle.Italic : FontStyle.Normal,
+                LineHeight = 19,
             };
+            if (thought)
+            {
+                _reply.Classes.Add("muted");
+            }
+
             _replyIsThought = thought;
             _items.Children.Add(_reply);
         }
@@ -348,14 +352,7 @@ internal sealed class AgentView : DockPanel
             var panel = new StackPanel { Spacing = 2 };
             panel.Children.Add(title);
             panel.Children.Add(detail);
-            var box = new Border
-            {
-                Child = panel,
-                Padding = new Thickness(6, 4),
-                BorderThickness = new Thickness(2, 0, 0, 0),
-                BorderBrush = Brushes.SteelBlue,
-                Margin = new Thickness(4, 0, 0, 0),
-            };
+            var box = new Border { Child = panel, Classes = { "tool-call" } };
             row = (box, title, detail);
             _tools[call.Id] = row;
             _items.Children.Add(box);

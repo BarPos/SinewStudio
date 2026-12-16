@@ -25,19 +25,13 @@ internal sealed class ReportsView : Border
 
     public ReportsView()
     {
-        _hint = new TextBlock
-        {
-            Text = "Reports and charts as HTML appear here.",
-            Margin = new Avalonia.Thickness(12),
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.7,
-        };
+        _hint = new TextBlock { Text = "Reports, rendered notebooks and charts as web pages appear here.", Classes = { "empty-text" } };
         _openWindow = new Button
         {
             Content = "Open the report window",
             IsVisible = false,
-            Margin = new Avalonia.Thickness(12, 0),
-            HorizontalAlignment = HorizontalAlignment.Left,
+            Classes = { "small" },
+            HorizontalAlignment = HorizontalAlignment.Center,
         };
         _openWindow.Click += (_, _) =>
         {
@@ -46,7 +40,14 @@ internal sealed class ReportsView : Border
                 ShowInDialog(_last);
             }
         };
-        _hintPanel = new StackPanel { Children = { _hint, _openWindow } };
+        _hintPanel = new StackPanel
+        {
+            Spacing = 8,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+            Margin = new Avalonia.Thickness(16),
+            Children = { new TextBlock { Text = "No reports yet", Classes = { "empty-title" } }, _hint, _openWindow },
+        };
         Child = _hintPanel;
     }
 

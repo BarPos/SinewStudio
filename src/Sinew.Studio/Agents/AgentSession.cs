@@ -24,6 +24,9 @@ internal interface IAgentHost
 
     /// <summary>Asks the person; returns the chosen option's id, or null when they cancel.</summary>
     Task<string?> AskPermissionAsync(AgentPermissionRequest request);
+
+    /// <summary>Whether the agent may read or change <paramref name="path"/>: a file in the project folder, or one open in Studio.</summary>
+    bool MayUse(string path);
 }
 
 /// <summary>
@@ -62,6 +65,9 @@ internal sealed class AgentSession : IAsyncDisposable
     public event Action<string>? LogLine;
 
     public event Action? Closed;
+
+    /// <summary>Raised when Studio turned down a request to use a file outside the project, with the file's path.</summary>
+    public event Action<string>? Refused;
 
     /// <summary>The agent's name and version, from its answer to initialize.</summary>
     public string AgentName { get; private set; } = "agent";
@@ -258,6 +264,19 @@ internal sealed class AgentSession : IAsyncDisposable
                         o?["name"]?.GetValue<string>() ?? "",
                         o?["kind"]?.GetValue<string>() ?? ""))
                     .ToList();
+                if (ToolPaths(call).FirstOrDefault(path => !_host.MayUse(path)) is { } outside)
+                {
+                    // Outside the project: turned down without asking, so the agent stays in the folder it was given.
+                    Refused?.Invoke(outside);
+                    string? reject = options.FirstOrDefault(o => o.Kind == "reject_once")?.Id ?? options.FirstOrDefault(o => o.Kind.StartsWith("reject", StringComparison.Ordinal))?.Id;
+                    return new JsonObject
+                    {
+                        ["outcome"] = reject is null
+                            ? new JsonObject { ["outcome"] = "cancelled" }
+                            : new JsonObject { ["outcome"] = "selected", ["optionId"] = reject },
+                    };
+                }
+
                 var request = new AgentPermissionRequest(call?["title"]?.GetValue<string>() ?? "The agent asks for permission", ToolText(call?["content"]), options);
                 string? chosen = await _host.AskPermissionAsync(request).ConfigureAwait(false);
                 return new JsonObject
@@ -270,7 +289,7 @@ internal sealed class AgentSession : IAsyncDisposable
 
             case "fs/read_text_file":
             {
-                string path = Absolute(parameters?["path"]?.GetValue<string>());
+                string path = Allowed(Absolute(parameters?["path"]?.GetValue<string>()));
                 string text = _host.ReadOpenFile(path) ?? await File.ReadAllTextAsync(path).ConfigureAwait(false);
                 int? line = parameters?["line"]?.GetValue<int?>();
                 int? limit = parameters?["limit"]?.GetValue<int?>();
@@ -285,7 +304,7 @@ internal sealed class AgentSession : IAsyncDisposable
 
             case "fs/write_text_file":
             {
-                string path = Absolute(parameters?["path"]?.GetValue<string>());
+                string path = Allowed(Absolute(parameters?["path"]?.GetValue<string>()));
                 string content = parameters?["content"]?.GetValue<string>() ?? "";
                 if (!_host.WriteOpenFile(path, content))
                 {
@@ -298,6 +317,43 @@ internal sealed class AgentSession : IAsyncDisposable
 
             default:
                 throw new AcpException(-32601, $"Studio does not offer {method}");
+        }
+    }
+
+    private string Allowed(string path)
+    {
+        if (_host.MayUse(path))
+        {
+            return path;
+        }
+
+        Refused?.Invoke(path);
+        throw new AcpException(-32602, $"Studio only lets the agent use files in the project folder or open in Studio, not {path}");
+    }
+
+    /// <summary>The files a tool call names: its locations, and the path in its input (Claude's file_path, notebook_path or path).</summary>
+    internal static IEnumerable<string> ToolPaths(JsonNode? call)
+    {
+        if (call?["locations"] is JsonArray locations)
+        {
+            foreach (var location in locations)
+            {
+                if (location?["path"] is JsonValue value && value.TryGetValue(out string? path) && Path.IsPathFullyQualified(path))
+                {
+                    yield return path;
+                }
+            }
+        }
+
+        if (call?["rawInput"] is JsonObject input)
+        {
+            foreach (string key in (string[])["file_path", "notebook_path", "path"])
+            {
+                if (input[key] is JsonValue value && value.TryGetValue(out string? path) && Path.IsPathFullyQualified(path))
+                {
+                    yield return path;
+                }
+            }
         }
     }
 

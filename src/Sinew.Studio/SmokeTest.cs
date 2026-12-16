@@ -58,6 +58,9 @@ internal static class SmokeTest
             bool isPng = chart.Png is { Length: > 8 } png && png[1] == (byte)'P' && png[2] == (byte)'N' && png[3] == (byte)'G';
             Check("chart rendered to PNG", isPng, chart.Error ?? $"{chart.Png?.Length ?? 0} bytes");
             Check("plots pane shows it", window.PlotsPane.Current is not null && window.PlotsPane.Count == 2);
+            RunOutcome shown = await window.RunAsync($"shown = read csv \"{csv}\"\nshow chart(shown, x: a, y: b) + line()\nshow chart(shown, x: a, y: b) + bars()");
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Check("show draws charts into Plots", shown.Success && shown.Pictures.Count == 2 && window.PlotsPane.Count == 4 && window.ConsolePane.Transcript.Contains(SessionHost.ChartLine, StringComparison.Ordinal), shown.Error ?? $"{shown.Pictures.Count} pictures, {window.PlotsPane.Count} in Plots");
             await window.RunAsync($"points = read csv \"{csv}\"");
             Check("environment pane", window.EnvironmentPane.Bindings.Any(b => b.Name == "points" && b.Type == "table"), string.Join(", ", window.EnvironmentPane.Bindings.Select(b => b.Name)));
             var grid = await window.ViewTableAsync("points");
@@ -148,6 +151,11 @@ internal static class SmokeTest
             string pageText = page is null ? "" : await File.ReadAllTextAsync(page);
             Check("notebook rendered", pageText.Contains("<svg", StringComparison.Ordinal) && pageText.Contains("nb | where b &gt; 3 | count", StringComparison.Ordinal), page ?? "no page");
 
+            if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } notebookShot)
+            {
+                SaveScreenshot(window, Path.ChangeExtension(notebookShot, null) + "-notebook.png");
+            }
+
             // The agent pane, against the scripted agent built into sinew-studio: a reply, a tool call, a file
             // read, a permission question and an edit of the open notebook.
             window.ShowAgentPane();
@@ -173,13 +181,42 @@ internal static class SmokeTest
                 await agent.DisconnectAsync();
             }
 
-            // CI keeps a picture of the window from every platform.
+            // A project folder: the Files pane lists it, the agent may use files in it and the open file only,
+            // and the editor follows changes made on disk (by the agent or another program).
+            string live = Path.Combine(folder, "live.snw");
+            await File.WriteAllTextAsync(live, "a = 1\n");
+            await window.OpenFileAsync(live);
+            window.OpenFolder(folder);
+            Check("files pane", window.FilesPane.Paths.Any(p => p.EndsWith("live.snw", StringComparison.Ordinal)) && window.FilesPane.Paths.Any(p => p.EndsWith("points.csv", StringComparison.Ordinal)), string.Join(", ", window.FilesPane.Paths.Select(Path.GetFileName)));
+            string outside = Path.Combine(Path.GetTempPath(), $"sinew-studio-outside-{Environment.ProcessId}.snw");
+            Check("agent kept to the project", window.MayUse(Path.Combine(folder, "new.csv")) && window.MayUse(live) && !window.MayUse(outside));
+            await File.WriteAllTextAsync(live, "a = 2\nb = a * 3\n");
+            for (int i = 0; i < 100 && window.Editor.Text != "a = 2\nb = a * 3\n"; i++)
+            {
+                await Task.Delay(100);
+            }
+
+            Check("editor follows changes on disk", window.Editor.Text == "a = 2\nb = a * 3\n", window.Editor.Text.Replace('\n', ' '));
+
+            // CI keeps a picture of the window from every platform, with a script and its charts on show.
+            string demo = Path.Combine(folder, "sales.snw");
+            await File.WriteAllTextAsync(demo, $"sales = read csv \"{csv}\"\nshow sales\nshow chart(sales, x: a, y: b) + line()\ntotal = sales | summarize total = sum(b)\n");
+            await window.OpenFileAsync(demo);
+            await window.RunAsync(window.Editor.Text);
+
             if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } screenshot)
             {
                 SaveScreenshot(window, screenshot);
                 Console.WriteLine($"info  screenshot: {screenshot}");
             }
-            Directory.Delete(folder, recursive: true);
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (IOException)
+            {
+                // Windows may still hold the watched folder open; it is a temporary folder.
+            }
         }
         catch (Exception ex)
         {

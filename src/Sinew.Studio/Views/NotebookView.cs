@@ -23,7 +23,7 @@ internal sealed class NotebookView : DockPanel
 {
     internal static readonly FontFamily Mono = new("Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace");
 
-    private readonly StackPanel _cells = new() { Spacing = 10, Margin = new Thickness(12) };
+    private readonly StackPanel _cells = new() { Spacing = 12, Margin = new Thickness(16, 8, 16, 16), MaxWidth = 980 };
     private readonly ScrollViewer _scroller;
     private readonly TextBox _title;
     private bool _loading;
@@ -32,7 +32,7 @@ internal sealed class NotebookView : DockPanel
     {
         _title = new TextBox { PlaceholderText = "Title (optional)", MinWidth = 220, VerticalAlignment = VerticalAlignment.Center };
         _title.TextChanged += (_, _) => OnChanged();
-        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 6) };
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(10, 6) };
         toolbar.Children.Add(Button("Run all", "Run every code cell from the top", (_, _) => RunAllRequested?.Invoke()));
         toolbar.Children.Add(Button("+ Code", "Add a code cell at the end", (_, _) => AddCell(new NotebookCellText(true, ""), focus: true)));
         toolbar.Children.Add(Button("+ Text", "Add a text cell at the end", (_, _) => AddCell(new NotebookCellText(false, ""), focus: true)));
@@ -171,7 +171,7 @@ internal sealed class NotebookView : DockPanel
 
     internal static Button Button(string text, string tip, EventHandler<RoutedEventArgs> click)
     {
-        var button = new Button { Content = text, Padding = new Thickness(8, 2) };
+        var button = new Button { Content = text, Classes = { "flat" } };
         ToolTip.SetTip(button, tip);
         button.Click += click;
         return button;
@@ -182,6 +182,7 @@ internal sealed class NotebookView : DockPanel
 internal sealed class CellView : Border, IDisposable
 {
     private readonly TextMate.Installation? _textMate;
+    private readonly EditorTheme? _theme;
     private readonly NotebookView _owner;
     private readonly TextEditor? _code;
     private readonly TextBox? _markdown;
@@ -193,12 +194,10 @@ internal sealed class CellView : Border, IDisposable
     {
         _owner = owner;
         IsCode = cell.IsCode;
-        BorderBrush = new SolidColorBrush(Color.FromRgb(0xD0, 0xD7, 0xDE));
-        BorderThickness = new Thickness(1);
-        CornerRadius = new CornerRadius(4);
-        Padding = new Thickness(6);
+        Classes.Add("cell");
+        Padding = new Thickness(8);
 
-        _counter = new TextBlock { Text = IsCode ? "[ ]" : "Text", FontFamily = NotebookView.Mono, Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center, MinWidth = 40 };
+        _counter = new TextBlock { Text = IsCode ? "[ ]" : "Text", FontFamily = NotebookView.Mono, Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, MinWidth = 40 };
         _name = new TextBox { Text = cell.Name ?? "", PlaceholderText = "name", Width = 110, IsVisible = IsCode, FontSize = 12 };
         _name.TextChanged += (_, _) => _owner.OnChanged();
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
@@ -227,12 +226,13 @@ internal sealed class CellView : Border, IDisposable
                 MinHeight = 24,
                 VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
                 HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-                Background = new SolidColorBrush(Color.FromRgb(0xF6, 0xF8, 0xFA)),
+                Padding = new Thickness(4, 6),
             };
             _code.Options.ConvertTabsToSpaces = true;
             _code.Options.IndentationSize = 2;
-            _textMate = _code.InstallTextMate(new SinewRegistryOptions(ThemeName.LightPlus));
+            _textMate = _code.InstallTextMate(new SinewRegistryOptions(EditorTheme.TextMateTheme));
             _textMate.SetGrammar(SinewRegistryOptions.ScopeName);
+            _theme = EditorTheme.Track(_code, _textMate, "StudioRaisedBrush");
             _code.Document.TextChanged += (_, _) => _owner.OnChanged();
             _code.AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
             body = _code;
@@ -260,7 +260,11 @@ internal sealed class CellView : Border, IDisposable
 
     public bool IsCode { get; }
 
-    public void Dispose() => _textMate?.Dispose();
+    public void Dispose()
+    {
+        _theme?.Dispose();
+        _textMate?.Dispose();
+    }
 
     public string Source => _code?.Text ?? _markdown?.Text ?? "";
 
@@ -312,37 +316,63 @@ internal sealed class CellView : Border, IDisposable
         _output.Children.Clear();
         if (outcome.Output.Length > 0)
         {
-            _output.Children.Add(OutputText(outcome.Output.TrimEnd('\n'), Brushes.Black));
+            // Charts that show drew sit where their line is in the printed text.
+            string[] parts = outcome.Output.TrimEnd('\n').Split(SessionHost.ChartLine);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string part = parts[i].Trim('\n');
+                if (part.Length > 0)
+                {
+                    _output.Children.Add(OutputText(part, null));
+                }
+
+                if (i < parts.Length - 1 && i < outcome.Pictures.Count)
+                {
+                    _output.Children.Add(Picture(outcome.Pictures[i]));
+                }
+            }
         }
 
         if (outcome.Error is { } error)
         {
-            _output.Children.Add(OutputText(error.TrimEnd('\n'), new SolidColorBrush(Color.FromRgb(0xB3, 0x1D, 0x28))));
+            _output.Children.Add(OutputText(error.TrimEnd('\n'), "error-text"));
         }
         else if (outcome.Png is { } png)
         {
-            using var stream = new MemoryStream(png);
-            var bitmap = new Bitmap(stream);
-            _output.Children.Add(new Image { Source = bitmap, Stretch = Stretch.Uniform, MaxHeight = 420, HorizontalAlignment = HorizontalAlignment.Left });
+            _output.Children.Add(Picture(png));
         }
         else if (outcome.Html is not null)
         {
-            _output.Children.Add(OutputText("(report shown in Reports)", Brushes.Gray));
+            _output.Children.Add(OutputText("(report shown in Reports)", "muted"));
         }
         else if (outcome.Display is { } display)
         {
-            _output.Children.Add(OutputText(display.TrimEnd('\n'), Brushes.Black));
+            _output.Children.Add(OutputText(display.TrimEnd('\n'), null));
         }
     }
 
-    private static SelectableTextBlock OutputText(string text, IBrush brush) => new()
+    private static Image Picture(byte[] png)
     {
-        Text = text,
-        FontFamily = NotebookView.Mono,
-        FontSize = 12.5,
-        Foreground = brush,
-        TextWrapping = TextWrapping.NoWrap,
-    };
+        using var stream = new MemoryStream(png);
+        return new Image { Source = new Bitmap(stream), Stretch = Stretch.Uniform, MaxHeight = 420, HorizontalAlignment = HorizontalAlignment.Left };
+    }
+
+    private static SelectableTextBlock OutputText(string text, string? style)
+    {
+        var block = new SelectableTextBlock
+        {
+            Text = text,
+            FontFamily = NotebookView.Mono,
+            FontSize = 12.5,
+            TextWrapping = TextWrapping.NoWrap,
+        };
+        if (style is not null)
+        {
+            block.Classes.Add(style);
+        }
+
+        return block;
+    }
 
     private async void OnKeyDown(object? sender, KeyEventArgs e)
     {
