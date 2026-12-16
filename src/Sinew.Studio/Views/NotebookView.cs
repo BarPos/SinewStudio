@@ -72,7 +72,7 @@ internal sealed class NotebookView : DockPanel
         {
             var (title, cells) = NotebookText.Read(text);
             _title.Text = title ?? "";
-            _cells.Children.Clear();
+            DisposeCells();
             foreach (var cell in cells)
             {
                 AddCell(cell, focus: false);
@@ -107,7 +107,22 @@ internal sealed class NotebookView : DockPanel
     internal void Remove(CellView cell)
     {
         _cells.Children.Remove(cell);
+        cell.Dispose();
         OnChanged();
+    }
+
+    /// <summary>
+    /// Removes every cell and stops its colouring. TextMate colours each code cell on a background thread that must
+    /// be stopped before the editor goes away, or it can touch freed native memory when the program exits.
+    /// </summary>
+    internal void DisposeCells()
+    {
+        foreach (var cell in Cells)
+        {
+            cell.Dispose();
+        }
+
+        _cells.Children.Clear();
     }
 
     internal void Move(CellView cell, int by)
@@ -164,8 +179,9 @@ internal sealed class NotebookView : DockPanel
 }
 
 /// <summary>One cell of the notebook editor, with its output when it is code.</summary>
-internal sealed class CellView : Border
+internal sealed class CellView : Border, IDisposable
 {
+    private readonly TextMate.Installation? _textMate;
     private readonly NotebookView _owner;
     private readonly TextEditor? _code;
     private readonly TextBox? _markdown;
@@ -215,8 +231,8 @@ internal sealed class CellView : Border
             };
             _code.Options.ConvertTabsToSpaces = true;
             _code.Options.IndentationSize = 2;
-            var textMate = _code.InstallTextMate(new SinewRegistryOptions(ThemeName.LightPlus));
-            textMate.SetGrammar(SinewRegistryOptions.ScopeName);
+            _textMate = _code.InstallTextMate(new SinewRegistryOptions(ThemeName.LightPlus));
+            _textMate.SetGrammar(SinewRegistryOptions.ScopeName);
             _code.Document.TextChanged += (_, _) => _owner.OnChanged();
             _code.AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
             body = _code;
@@ -243,6 +259,8 @@ internal sealed class CellView : Border
     }
 
     public bool IsCode { get; }
+
+    public void Dispose() => _textMate?.Dispose();
 
     public string Source => _code?.Text ?? _markdown?.Text ?? "";
 
