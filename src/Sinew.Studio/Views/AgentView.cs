@@ -17,8 +17,8 @@ namespace Sinew.Studio.Views;
 /// </summary>
 internal sealed class AgentView : DockPanel
 {
-    private readonly TextBox _command;
-    private readonly Button _connect;
+    private readonly Border _setup;
+    private readonly TextBlock _setupText;
     private readonly TextBlock _status;
     private readonly StackPanel _items = new() { Spacing = 10, Margin = new Thickness(10, 4, 10, 10) };
     private readonly ScrollViewer _scroller;
@@ -34,20 +34,26 @@ internal sealed class AgentView : DockPanel
 
     public AgentView()
     {
-        _command = new TextBox { Text = AgentSettings.LoadCommand(), FontSize = 12, MinWidth = 120, Classes = { "mono" }, Margin = new Thickness(0, 0, 6, 0) };
-        ToolTip.SetTip(_command, "The command that starts the agent. It must speak the Agent Client Protocol on standard input and output.");
-        _connect = new Button { Content = "Connect", Classes = { "primary" }, VerticalAlignment = VerticalAlignment.Stretch };
-        _connect.Click += async (_, _) => await ToggleAsync();
-        var top = new DockPanel { Margin = new Thickness(8, 8, 8, 0) };
-        SetDock(_connect, Avalonia.Controls.Dock.Right);
-        top.Children.Add(_connect);
-        top.Children.Add(_command);
-        _status = new TextBlock { Text = "Not connected. Connect starts Claude with your own Claude sign-in.", FontSize = 12, Classes = { "muted" }, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 6, 10, 8) };
-        var header = new StackPanel { Classes = { } };
-        header.Children.Add(top);
-        header.Children.Add(_status);
+        _status = new TextBlock { FontSize = 12, Classes = { "muted" }, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        var settings = Ui.Flat("Settings", "AI agent settings: which agent, connect and disconnect");
+        settings.Click += (_, _) => SettingsRequested?.Invoke();
+        SetDock(settings, Avalonia.Controls.Dock.Right);
+        var header = new Border { Classes = { "pane-bar" }, Child = new DockPanel { Children = { settings, _status } } };
         SetDock(header, Avalonia.Controls.Dock.Top);
         Children.Add(header);
+
+        // Shown when no agent is set up yet, or when starting it failed: the way to the AI agent settings.
+        _setupText = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var openSettings = new Button { Content = "Open AI agent settings", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Left };
+        openSettings.Click += (_, _) => SettingsRequested?.Invoke();
+        _setup = new Border
+        {
+            Classes = { "card" },
+            Margin = new Thickness(10, 10, 10, 0),
+            Child = new StackPanel { Spacing = 10, Children = { _setupText, openSettings } },
+        };
+        SetDock(_setup, Avalonia.Controls.Dock.Top);
+        Children.Add(_setup);
 
         _prompt = new TextBox
         {
@@ -73,7 +79,7 @@ internal sealed class AgentView : DockPanel
         Children.Add(bottom);
 
         _scroller = new ScrollViewer { Content = _items, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
-        Children.Add(_scroller);
+        Children.Add(_scroller);        Refresh();
     }
 
     private StudioMcpServer? _mcp;
@@ -102,16 +108,29 @@ internal sealed class AgentView : DockPanel
 
     public string StatusText => _status.Text ?? "";
 
-    private async Task ToggleAsync()
+    /// <summary>Why the last try to start the agent failed, or null.</summary>
+    public string? LastError { get; private set; }
+
+    /// <summary>Whether the pane shows the way to the AI agent settings (no agent set up, or it failed to start).</summary>
+    public bool ShowsSetup => _setup.IsVisible;
+
+    /// <summary>Raised when the person asks for the AI agent settings.</summary>
+    public event Action? SettingsRequested;
+
+    /// <summary>Shows the pane as it stands: the setup card when needed, and the status line.</summary>
+    public void Refresh()
     {
-        if (Session is not null)
+        bool configured = AgentSettings.IsConfigured;
+        _setup.IsVisible = Session is null && (!configured || LastError is not null);
+        _setupText.Text = LastError is { } error
+            ? $"The agent could not start: {error}"
+            : "No AI agent is set up yet. Choose one in Settings: Claude is the default, signed in with your own Claude account.";
+        if (Session is null && !IsBusy)
         {
-            await DisconnectAsync();
+            SetStatus(configured ? "Ready. The agent starts when you send a message." : "Not set up.");
         }
-        else
-        {
-            await ConnectAsync(_command.Text ?? "", remember: true);
-        }
+
+        UpdateButtons();
     }
 
     /// <summary>Starts the agent and opens a session; false (with the reason in the status line) when it cannot.</summary>
@@ -125,7 +144,6 @@ internal sealed class AgentView : DockPanel
         }
 
         command = command.Trim();
-        _connect.IsEnabled = false;
         SetStatus($"Starting {command}…");
         try
         {
@@ -161,18 +179,19 @@ internal sealed class AgentView : DockPanel
                 AgentSettings.SaveCommand(command);
             }
 
+            LastError = null;
             SetStatus($"Connected to {session.AgentName} in {Folder()}");
             return true;
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or AcpException or System.ComponentModel.Win32Exception or ArgumentException)
         {
-            SetStatus($"Could not start the agent: {ex.Message}" + (ex is System.ComponentModel.Win32Exception ? "\nThe default agent needs Node.js (npx) on the PATH." : ""));
+            LastError = ex.Message + (ex is System.ComponentModel.Win32Exception ? " The default agent needs Node.js (npx) on the PATH." : "");
+            SetStatus("Could not start the agent.");
             return false;
         }
         finally
         {
-            _connect.IsEnabled = true;
-            UpdateButtons();
+            Refresh();
         }
     }
 
@@ -189,8 +208,8 @@ internal sealed class AgentView : DockPanel
                 await mcp.DisposeAsync();
             }
 
+            Refresh();
             SetStatus("Disconnected.");
-            UpdateButtons();
         }
     }
 
@@ -198,8 +217,20 @@ internal sealed class AgentView : DockPanel
     public async Task<string?> SendAsync(string? text = null)
     {
         text ??= _prompt.Text;
-        if (Session is not { } session || IsBusy || string.IsNullOrWhiteSpace(text))
+        if (IsBusy || string.IsNullOrWhiteSpace(text))
         {
+            return null;
+        }
+
+        // A set-up agent starts with the first message.
+        if (Session is null && AgentSettings.IsConfigured)
+        {
+            await ConnectAsync(AgentSettings.LoadCommand());
+        }
+
+        if (Session is not { } session)
+        {
+            Refresh();
             return null;
         }
 
@@ -386,9 +417,7 @@ internal sealed class AgentView : DockPanel
     private void UpdateButtons()
     {
         bool connected = Session is not null;
-        _connect.Content = connected ? "Disconnect" : "Connect";
-        _command.IsEnabled = !connected;
-        _send.IsEnabled = connected && !IsBusy;
+        _send.IsEnabled = (connected || AgentSettings.IsConfigured) && !IsBusy;
         _stop.IsEnabled = connected && IsBusy;
     }
 

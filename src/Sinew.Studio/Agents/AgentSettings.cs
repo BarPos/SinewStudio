@@ -18,6 +18,27 @@ internal static class AgentSettings
         "SinewStudio",
         "settings.json");
 
+    /// <summary>Whether the person has set an agent up: a command saved in Settings, or the variable.</summary>
+    public static bool IsConfigured
+    {
+        get
+        {
+            if (Environment.GetEnvironmentVariable(Variable) is { Length: > 0 })
+            {
+                return true;
+            }
+
+            try
+            {
+                return File.Exists(SettingsPath) && JsonNode.Parse(File.ReadAllText(SettingsPath))?["agentCommand"] is JsonValue value && value.TryGetValue(out string? saved) && saved.Length > 0;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+    }
+
     public static string LoadCommand()
     {
         if (Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } configured)

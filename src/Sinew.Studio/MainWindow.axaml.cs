@@ -62,7 +62,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private FileSystemWatcher? _watcher;
     private string? _project;
     private string? _savedText;
-    private string _theme = StudioSettings.Theme;
+    private SettingsWindow? _settings;
     private int _cellRuns;
     private string? _file;
     private bool _dirty;
@@ -289,12 +289,19 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         };
         OpenButton.Click += async (_, _) => await OpenAsync();
         OpenFolderButton.Click += async (_, _) => await OpenFolderAsync();
-        ThemeButton.Click += (_, _) => CycleTheme();
-        ThemeText.Text = ThemeLabel(StudioSettings.Theme);
+        SettingsButton.Click += (_, _) => OpenSettings(SettingsWindow.General);
+        _agent.SettingsRequested += () => OpenSettings(SettingsWindow.Agent);
         SaveButton.Click += async (_, _) => await SaveAsync(saveAs: false);
         FormatButton.Click += async (_, _) => await FormatAsync();
         StopButton.Click += (_, _) => CancelRun();
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
+        Commands = BuildCommands();
+        Palette.FileChosen += OpenFromFilesAsync;
+        Palette.Closed += () => _editor.Focus();
+        if (OperatingSystem.IsMacOS())
+        {
+            NativeMenu.SetMenu(this, BuildMenu());
+        }
         SetStatus("Ready");
         UpdateTitle();
         Opened += async (_, _) => await StartLanguageServerAsync();
@@ -480,31 +487,156 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     private async void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
-        bool command = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
-        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && CancelRun())
+        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
         {
-            e.Handled = true;
+            if (Palette.IsVisible)
+            {
+                e.Handled = true;
+                Palette.Close();
+            }
+            else if (CancelRun())
+            {
+                e.Handled = true;
+            }
+
+            return;
         }
-        else if (command && e.Key == Key.O && e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+
+        if (Palette.IsVisible && Palette.IsKeyboardFocusWithin)
         {
-            e.Handled = true;
-            await OpenFolderAsync();
+            return;
         }
-        else if (command && e.Key == Key.O)
+
+        if (Commands.FirstOrDefault(c => c.Shortcut?.Matches(e) == true) is not { } command)
         {
-            e.Handled = true;
-            await OpenAsync();
+            return;
         }
-        else if (command && e.Key == Key.S)
+
+        // Run line and Run file belong to the script editor: notebook cells, the console and the agent's prompt
+        // handle Enter combinations themselves.
+        if (command.Shortcut!.Key == Key.Enter && !EditorHasFocus())
         {
-            e.Handled = true;
-            await SaveAsync(saveAs: e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            return;
         }
-        else if (e.Key == Key.F && e.KeyModifiers.HasFlag(KeyModifiers.Shift) && e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+
+        e.Handled = true;
+        await command.Run();
+    }
+
+    private bool EditorHasFocus()
+        => !IsNotebookOpen && (_editor.IsKeyboardFocusWithin || !(_console.IsKeyboardFocusWithin || _agent.IsKeyboardFocusWithin || _notebook.IsKeyboardFocusWithin || Palette.IsKeyboardFocusWithin));
+
+    /// <summary>Every command, for the palette, the shortcuts and the macOS menu.</summary>
+    internal IReadOnlyList<Palette.StudioCommand> Commands { get; }
+
+    private DateTime _lastRun;
+
+    private IReadOnlyList<Palette.StudioCommand> BuildCommands()
+    {
+        Palette.StudioCommand Command(string category, string title, Palette.Shortcut? shortcut, Func<Task> run) => new(category, title, shortcut, run);
+        Func<Task> Sync(Action action) => () =>
         {
-            e.Handled = true;
-            await FormatAsync();
+            action();
+            return Task.CompletedTask;
+        };
+
+        var list = new List<Palette.StudioCommand>
+        {
+            Command("Go", "Go to file…", new(Key.P, Command: true), Sync(ShowFileChooser)),
+            Command("Go", "Command palette…", new(Key.P, Command: true, Shift: true), Sync(ShowCommandPalette)),
+            Command("Run", "Run line or selection", new(Key.Enter, Command: true), RunLineOnceAsync),
+            Command("Run", "Run file", new(Key.Enter, Command: true, Shift: true), RunFileOnceAsync),
+            Command("Run", "Stop the run", null, Sync(() => CancelRun())),
+            Command("File", "Open file…", new(Key.O, Command: true), OpenAsync),
+            Command("File", "Open folder…", new(Key.O, Command: true, Shift: true), OpenFolderAsync),
+            Command("File", "Save", new(Key.S, Command: true), () => SaveAsync(saveAs: false)),
+            Command("File", "Save as…", new(Key.S, Command: true, Shift: true), () => SaveAsync(saveAs: true)),
+            Command("Edit", "Format the file", new(Key.F, Shift: true, Alt: true), FormatAsync),
+            Command("View", "Show Plots", null, Sync(() => _outputDock.ActiveDockable = _plotsTool)),
+            Command("View", "Show Reports", null, Sync(ShowReportsPane)),
+            Command("View", "Show Environment", null, Sync(() => ShowTool("EnvironmentDock", "Environment"))),
+            Command("View", "Show the agent", null, Sync(ShowAgentPane)),
+            Command("View", "Focus the console", null, Sync(_console.FocusInput)),
+            Command("Preferences", "Settings", new(Key.OemComma, Command: true), Sync(() => OpenSettings(SettingsWindow.General))),
+            Command("Preferences", "AI agent settings", null, Sync(() => OpenSettings(SettingsWindow.Agent))),
+        };
+        list.Add(Command("Preferences", "Theme: follow the system", null, Sync(() => StudioSettings.ApplyTheme("system"))));
+        foreach (var theme in StudioThemes.All)
+        {
+            list.Add(Command("Preferences", $"Theme: {theme.Label}", null, Sync(() => StudioSettings.ApplyTheme(theme.Id))));
         }
+
+        return list;
+    }
+
+    // A shortcut can reach Studio twice on macOS (the menu and the key event); one run is meant.
+    private async Task RunLineOnceAsync()
+    {
+        if ((DateTime.UtcNow - _lastRun).TotalMilliseconds < 200)
+        {
+            return;
+        }
+
+        _lastRun = DateTime.UtcNow;
+        await RunLineAsync();
+    }
+
+    private async Task RunFileOnceAsync()
+    {
+        if ((DateTime.UtcNow - _lastRun).TotalMilliseconds < 200)
+        {
+            return;
+        }
+
+        _lastRun = DateTime.UtcNow;
+        if (IsNotebookOpen)
+        {
+            await RunAllCellsAsync();
+        }
+        else
+        {
+            await RunAsync(_editor.Text);
+        }
+    }
+
+    /// <summary>Opens the palette on the project's files (Ctrl+P).</summary>
+    internal void ShowFileChooser()
+        => Palette.ShowFiles(Commands, _project ?? (_file is null ? _session.BaseDirectory : Path.GetDirectoryName(_file)!));
+
+    /// <summary>Opens the palette on the commands (Ctrl+Shift+P).</summary>
+    internal void ShowCommandPalette() => Palette.ShowCommands(Commands);
+
+    private void ShowTool(string dockId, string toolId)
+    {
+        if (FindDock(Layout, dockId) is IDock dock && dock.VisibleDockables?.FirstOrDefault(d => d.Id == toolId) is { } tool)
+        {
+            dock.ActiveDockable = tool;
+        }
+    }
+
+    /// <summary>The macOS menu bar: the same commands, so Cmd shortcuts reach Studio through the system.</summary>
+    private NativeMenu BuildMenu()
+    {
+        var menu = new NativeMenu();
+        foreach (var group in Commands.GroupBy(c => c.Category))
+        {
+            var items = new NativeMenu();
+            foreach (var command in group)
+            {
+                var item = new NativeMenuItem(command.Title);
+                if (command.Shortcut is { } shortcut)
+                {
+                    item.Gesture = shortcut.Gesture;
+                }
+
+                item.Click += async (_, _) => await command.Run();
+                items.Items.Add(item);
+            }
+
+            menu.Items.Add(new NativeMenuItem(group.Key) { Menu = items });
+        }
+
+        return menu;
     }
 
     /// <summary>The dock layout, for the smoke test.</summary>
@@ -988,11 +1120,11 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         e.Handled = true;
         if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
         {
-            await RunAsync(_editor.Text);
+            await RunFileOnceAsync();
         }
         else
         {
-            await RunLineAsync();
+            await RunLineOnceAsync();
         }
     }
 
@@ -1025,30 +1157,25 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     /// <summary>The status line's text, for the smoke test.</summary>
     internal string StatusLine => $"{StatusText.Text}  ·  {ProblemsText.Text}  ·  {VersionText.Text}";
 
-    private void CycleTheme()
+    /// <summary>Opens the Settings window at <paramref name="section"/>, or brings the open one forward.</summary>
+    internal SettingsWindow OpenSettings(string section)
     {
-        string next = _theme switch
+        if (_settings is { } open)
         {
-            "system" => "light",
-            "light" => "dark",
-            _ => "system",
-        };
-        StudioSettings.Save("theme", next);
-        if (Application.Current is { } app)
-        {
-            app.RequestedThemeVariant = StudioSettings.Variant(next);
+            open.ShowSection(section);
+            open.Activate();
+            return open;
         }
 
-        _theme = next;
-        ThemeText.Text = ThemeLabel(next);
+        var settings = _settings = new SettingsWindow(_agent, section);
+        settings.Closed += (_, _) =>
+        {
+            _settings = null;
+            _agent.Refresh();
+        };
+        settings.Show(this);
+        return settings;
     }
-
-    private static string ThemeLabel(string theme) => theme switch
-    {
-        "light" => "Light",
-        "dark" => "Dark",
-        _ => "System",
-    };
 
     private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 }

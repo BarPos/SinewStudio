@@ -160,6 +160,11 @@ internal static class SmokeTest
             // read, a permission question and an edit of the open notebook.
             window.ShowAgentPane();
             var agent = window.AgentPane;
+            if (!Agents.AgentSettings.IsConfigured)
+            {
+                Check("agent pane points to settings", agent.ShowsSetup, agent.StatusText);
+            }
+
             bool connected = await agent.ConnectAsync($"\"{Environment.ProcessPath}\" {Agents.FakeAgent.Option}");
             Check("agent connects", connected && agent.Session?.AgentName == "fake-agent 1.0", agent.StatusText);
             if (connected)
@@ -197,6 +202,34 @@ internal static class SmokeTest
             }
 
             Check("editor follows changes on disk", window.Editor.Text == "a = 2\nb = a * 3\n", window.Editor.Text.Replace('\n', ' '));
+
+            // Ctrl+Enter (Cmd+Enter on macOS) in the script editor runs the line, through the window's shortcuts.
+            window.Editor.Focus();
+            window.Editor.CaretOffset = 0;
+            var key = OperatingSystem.IsMacOS() ? Avalonia.Input.KeyModifiers.Meta : Avalonia.Input.KeyModifiers.Control;
+            int beforeKey = window.ConsolePane.Transcript.Length;
+            window.Editor.TextArea.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Enter, KeyModifiers = key });
+            for (int i = 0; i < 50 && !window.ConsolePane.Transcript[beforeKey..].Contains("> a = 2", StringComparison.Ordinal); i++)
+            {
+                await Task.Delay(100);
+            }
+
+            Check("Ctrl+Enter runs the line", window.ConsolePane.Transcript[beforeKey..].Contains("> a = 2", StringComparison.Ordinal), window.ConsolePane.Transcript[beforeKey..].Trim());
+
+            // The file chooser (Ctrl+P) and the command palette (Ctrl+Shift+P).
+            window.ShowFileChooser();
+            window.Palette.Type("live");
+            Check("file chooser", window.Palette.IsVisible && window.Palette.Items.FirstOrDefault()?.Path == "live.snw", string.Join(", ", window.Palette.Items.Select(i => i.Path)));
+            window.Palette.Close();
+            window.ShowCommandPalette();
+            window.Palette.Type(">theme light");
+            Check("command palette", window.Palette.IsCommandMode && window.Palette.Items.FirstOrDefault()?.Title == "Theme: Light", string.Join(", ", window.Palette.Items.Select(i => i.Title)));
+            window.Palette.Close();
+
+            // Settings: the AI agent section, as the Agent pane's button opens it.
+            var settingsWindow = window.OpenSettings(Views.SettingsWindow.Agent);
+            Check("settings window", settingsWindow.IsVisible && settingsWindow.Section == Views.SettingsWindow.Agent && settingsWindow.Command.Length > 0, settingsWindow.Section);
+            settingsWindow.Close();
 
             // CI keeps a picture of the window from every platform, with a script and its charts on show.
             string demo = Path.Combine(folder, "sales.snw");

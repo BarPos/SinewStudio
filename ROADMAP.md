@@ -24,7 +24,7 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 ## M3 checklist
 
 - [x] Agent pane: a chat with an agent over the Agent Client Protocol (version 1), with its replies, thoughts and tool calls as they stream in, Stop, and the agent's permission questions answered in the pane
-- [x] Claude by default, through the `claude-agent-acp` adapter (`npx`), with the user's own Claude sign-in; any other ACP agent by its command, remembered in the settings
+- [x] Claude by default, through the `claude-agent-acp` adapter (`npx`), with the user's own Claude sign-in; any other ACP agent by its command, set in Settings (AI agent), where the pane sends you when no agent is set up or it fails to start
 - [x] The agent reads and edits the open file through Studio: its edits land in the editor, unsaved, after it asks
 - [x] Every agent session also gets the Sinew MCP server (`sinew mcp`, BarPos/Sinew#34), for the language reference and a scratch session
 - [x] Smoke test drives the pane against a scripted agent built into `sinew-studio` (`--fake-agent`) on every platform
@@ -43,7 +43,8 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [ ] Notebook cells get errors as you type from `sinew lsp`
 - [ ] Gate: a preview build for testers
 - [x] Charts from `show` lines go to Plots (and under notebook cells), not only a run's last value
-- [x] A light and a dark theme, following the system or chosen in the toolbar
+- [x] Themes (Light, Paper, Dark, Midnight, Plum, Ember, High contrast, or following the system), chosen in Settings
+- [x] Command palette (Ctrl+Shift+P) and Go to file (Ctrl+P); on macOS the commands are also in the menu bar
 
 ## M1 checklist
 

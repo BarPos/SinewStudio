@@ -48,11 +48,8 @@ internal sealed class EditorTheme : IDisposable
     public static EditorTheme Track(TextEditor editor, TextMate.Installation textMate, string background = "StudioPanelBrush")
         => new(editor, textMate, background);
 
-    /// <summary>Whether the app shows its dark variant.</summary>
-    public static bool IsDark => Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
-
-    /// <summary>The TextMate theme for the variant on show.</summary>
-    public static ThemeName TextMateTheme => IsDark ? ThemeName.DarkPlus : ThemeName.LightPlus;
+    /// <summary>The TextMate theme for the Studio theme on show.</summary>
+    public static ThemeName TextMateTheme => StudioThemes.Current.Editor;
 
     private void OnThemeChanged(object? sender, EventArgs e) => Apply();
 

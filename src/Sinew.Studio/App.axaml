@@ -24,6 +24,7 @@
           <Color x:Key="StudioSuccessColor">#56D364</Color>
           <Color x:Key="StudioCurrentLineColor">#1F232B</Color>
           <Color x:Key="StudioSelectionColor">#33407A</Color>
+          <Color x:Key="StudioOnAccentColor">#FFFFFF</Color>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Light">
           <Color x:Key="StudioWorkbenchColor">#EEF0F4</Color>
@@ -42,6 +43,7 @@
           <Color x:Key="StudioSuccessColor">#1A7F37</Color>
           <Color x:Key="StudioCurrentLineColor">#F5F7FB</Color>
           <Color x:Key="StudioSelectionColor">#D6DBFF</Color>
+          <Color x:Key="StudioOnAccentColor">#FFFFFF</Color>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
 
@@ -61,6 +63,7 @@
       <SolidColorBrush x:Key="StudioSuccessBrush" Color="{DynamicResource StudioSuccessColor}" />
       <SolidColorBrush x:Key="StudioCurrentLineBrush" Color="{DynamicResource StudioCurrentLineColor}" />
       <SolidColorBrush x:Key="StudioSelectionBrush" Color="{DynamicResource StudioSelectionColor}" />
+      <SolidColorBrush x:Key="StudioOnAccentBrush" Color="{DynamicResource StudioOnAccentColor}" />
       <FontFamily x:Key="StudioMonoFont">Cascadia Code, JetBrains Mono, SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace</FontFamily>
 
       <!-- Fluent's accent, so focus rings, check boxes and selections match. -->
@@ -110,6 +113,7 @@
       <StreamGeometry x:Key="IconStop">M4 3h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z</StreamGeometry>
       <StreamGeometry x:Key="IconFormat">M2 3h12v1.4H2ZM5 6.3h9v1.4H5ZM5 9.6h9v1.4H5ZM2 12.9h12v1.4H2Z</StreamGeometry>
       <StreamGeometry x:Key="IconFolder">M1.5 3.5A1.5 1.5 0 0 1 3 2h3.2l1.6 1.6H13A1.5 1.5 0 0 1 14.5 5.1V12.5A1.5 1.5 0 0 1 13 14H3A1.5 1.5 0 0 1 1.5 12.5Z</StreamGeometry>
+      <StreamGeometry x:Key="IconSettings">M6.9 1h2.2l.4 1.9c.4.15.78.37 1.12.63l1.85-.6 1.1 1.9-1.45 1.3c.07.42.07.86 0 1.28l1.45 1.3-1.1 1.9-1.85-.6c-.34.26-.72.48-1.12.63L9.1 15H6.9l-.4-1.9a4.6 4.6 0 0 1-1.12-.63l-1.85.6-1.1-1.9 1.45-1.3a3.9 3.9 0 0 1 0-1.28L2.43 7.29l1.1-1.9 1.85.6c.34-.26.72-.48 1.12-.63ZM8 5.6a2.4 2.4 0 1 0 0 4.8a2.4 2.4 0 0 0 0-4.8Z</StreamGeometry>
       <StreamGeometry x:Key="IconTheme">M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13ZM8 3v10a5 5 0 0 1 0-10Z</StreamGeometry>
     </ResourceDictionary>
   </Application.Resources>
@@ -215,7 +219,7 @@
     </Style>
     <Style Selector="Button.run">
       <Setter Property="Background" Value="{DynamicResource StudioAccentBrush}" />
-      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioOnAccentBrush}" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Padding" Value="11,5" />
       <Setter Property="CornerRadius" Value="6" />
@@ -224,12 +228,12 @@
     </Style>
     <Style Selector="Button.run:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource StudioAccentHoverBrush}" />
-      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioOnAccentBrush}" />
     </Style>
     <Style Selector="Button.run PathIcon">
       <Setter Property="Width" Value="12" />
       <Setter Property="Height" Value="12" />
-      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioOnAccentBrush}" />
     </Style>
     <Style Selector="Button.tool.stop:not(:disabled) PathIcon">
       <Setter Property="Foreground" Value="{DynamicResource StudioErrorBrush}" />
@@ -265,12 +269,12 @@
       <Setter Property="FontSize" Value="12" />
       <Setter Property="CornerRadius" Value="5" />
       <Setter Property="Background" Value="{DynamicResource StudioAccentBrush}" />
-      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioOnAccentBrush}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource StudioAccentHoverBrush}" />
-      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioOnAccentBrush}" />
     </Style>
 
     <!-- Text boxes: quiet fields that light up with the accent when focused. -->
@@ -381,6 +385,49 @@
     </Style>
     <Style Selector="ListBoxItem">
       <Setter Property="Padding" Value="10,6" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentSoftBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource StudioTextBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioHoverBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentSoftBrush}" />
+    </Style>
+    <Style Selector="TreeViewItem:selected /template/ Border#PART_LayoutRoot">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentSoftBrush}" />
+    </Style>
+
+    <!-- The command palette. -->
+    <Style Selector="Border.palette">
+      <Setter Property="Background" Value="{DynamicResource StudioPanelBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="8" />
+      <Setter Property="BoxShadow" Value="0 12 32 0 #50000000" />
+    </Style>
+    <Style Selector="TextBox.palette-query">
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="Padding" Value="10,7" />
+    </Style>
+    <Style Selector="ListBox.palette-list ListBoxItem">
+      <Setter Property="Padding" Value="10,6" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="ListBox.palette-list ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StudioAccentSoftBrush}" />
+    </Style>
+    <Style Selector="Border.keycap">
+      <Setter Property="Background" Value="{DynamicResource StudioRaisedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StudioBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="6,1" />
+      <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
     <!-- The code editor. -->

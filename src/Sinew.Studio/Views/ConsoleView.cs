@@ -56,6 +56,9 @@ internal sealed class ConsoleView : DockPanel
         Children.Add(_scroller);
     }
 
+    /// <summary>Puts the caret in the input line.</summary>
+    public void FocusInput() => _input.Focus();
+
     /// <summary>Raised with the code when the user presses Enter in the input line.</summary>
     public event EventHandler<string>? Submitted;
 

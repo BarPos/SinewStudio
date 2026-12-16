@@ -12,7 +12,7 @@ namespace Sinew.Studio.Views;
 /// </summary>
 internal sealed class ProjectView : DockPanel
 {
-    private static readonly HashSet<string> Skipped = new(StringComparer.OrdinalIgnoreCase) { ".git", ".sinew", "bin", "obj", "node_modules", ".vs", ".idea" };
+    private static HashSet<string> Skipped => Palette.ProjectFiles.Skipped;
     private const int MaxEntries = 2000;
 
     private readonly TreeView _tree;

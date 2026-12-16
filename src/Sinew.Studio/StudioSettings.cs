@@ -7,7 +7,7 @@ namespace Sinew.Studio;
 /// <summary>Studio's own settings, kept with the agent command in settings.json.</summary>
 internal static class StudioSettings
 {
-    /// <summary>Overrides the saved theme: system, light or dark.</summary>
+    /// <summary>Overrides the saved theme: system, or the id of one of <see cref="StudioThemes.All"/>.</summary>
     public const string ThemeVariable = "SINEW_STUDIO_THEME";
 
     public static string? Load(string key)
@@ -41,17 +41,23 @@ internal static class StudioSettings
 
     /// <summary>The theme to start with: the variable, else the saved choice, else the system's.</summary>
     public static string Theme
-        => (Environment.GetEnvironmentVariable(ThemeVariable) is { Length: > 0 } chosen ? chosen : Load("theme"))?.ToLowerInvariant() switch
-        {
-            "light" => "light",
-            "dark" => "dark",
-            _ => "system",
-        };
+        => (Environment.GetEnvironmentVariable(ThemeVariable) is { Length: > 0 } chosen ? chosen : Load("theme"))?.ToLowerInvariant() is { } id && StudioThemes.Find(id) is not null
+            ? id
+            : "system";
 
-    public static ThemeVariant Variant(string theme) => theme switch
+    /// <summary>Saves <paramref name="theme"/> (system, or a theme's id) and shows it at once.</summary>
+    public static void ApplyTheme(string theme)
     {
-        "light" => ThemeVariant.Light,
-        "dark" => ThemeVariant.Dark,
-        _ => ThemeVariant.Default,
-    };
+        Save("theme", theme);
+        Chosen = theme;
+        if (Application.Current is { } app)
+        {
+            app.RequestedThemeVariant = Variant(theme);
+        }
+    }
+
+    /// <summary>The theme on show: what <see cref="Theme"/> gave at start, or what was chosen since.</summary>
+    public static string Chosen { get; private set; } = Theme;
+
+    public static ThemeVariant Variant(string theme) => StudioThemes.Find(theme)?.Variant ?? ThemeVariant.Default;
 }
