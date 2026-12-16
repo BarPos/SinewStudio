@@ -242,6 +242,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         Closed += async (_, _) =>
         {
             _textMate.Dispose();
+            _notebook.DisposeCells();
             _session.Dispose();
             await _language.DisposeAsync();
             await _agent.DisconnectAsync();
