@@ -260,6 +260,15 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         SetStatus("Ready");
         UpdateTitle();
         Opened += async (_, _) => await StartLanguageServerAsync();
+        Opened += async (_, _) =>
+        {
+            // A while after start, so the check never slows opening; the smoke test checks against its own server.
+            if (!App.Options.SmokeTest)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(8));
+                await CheckForUpdatesAsync(automatic: true);
+            }
+        };
         _files.Show(_project);
         Watch();
     }
@@ -594,6 +603,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("View", "Show the agent", null, Sync(ShowAgentPane)),
             Command("View", "Focus the console", null, Sync(_console.FocusInput)),
             Command("Preferences", "Settings", new(Key.OemComma, Command: true), Sync(() => OpenSettings(SettingsWindow.General))),
+            Command("Help", "Check for updates…", null, async () => await CheckForUpdatesAsync(automatic: false)),
             Command("Preferences", "AI agent settings", null, Sync(() => OpenSettings(SettingsWindow.Agent))),
             Command("Preferences", "AI completion settings", null, Sync(() => OpenSettings(SettingsWindow.Completion))),
         };
@@ -1620,6 +1630,105 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     /// <summary>The status line's text, for the smoke test.</summary>
     internal string StatusLine => $"{StatusText.Text}  ·  {ProblemsText.Text}  ·  {VersionText.Text}";
 
+    /// <summary>Where Studio looks for new versions; the smoke test points it at a server of its own.</summary>
+    internal Updates.Updater Updater { get; set; } = Updates.Updater.Default;
+
+    /// <summary>How this Studio is installed, which decides how it updates; the smoke test pretends.</summary>
+    internal Updates.Installation UpdateInstallation { get; set; } = Updates.Installation.Current;
+
+    /// <summary>Replaces running the installer and closing Studio; the smoke test only downloads and checks.</summary>
+    internal Action<string>? InstallerOverride { get; set; }
+
+    /// <summary>The update popup on show, if any.</summary>
+    internal UpdateDialog? UpdatePopup { get; private set; }
+
+    /// <summary>
+    /// Looks for a newer Studio. An automatic check runs only when switched on, at most once a day, never for a build from
+    /// source, and stays quiet when there is nothing new, the version was ignored, or GitHub cannot be reached. A check
+    /// from the command palette or Settings always says what it found.
+    /// </summary>
+    internal async Task<Updates.StudioRelease?> CheckForUpdatesAsync(bool automatic, Version? current = null)
+    {
+        current ??= Updates.Updater.Current;
+        var settings = Updates.UpdateSettings.Load();
+        if (automatic && (!settings.CheckDue(DateTimeOffset.UtcNow) || current.Major == 0))
+        {
+            return null;
+        }
+
+        if (!automatic)
+        {
+            SetStatus("Looking for a new version…");
+        }
+
+        Updates.StudioRelease? release;
+        try
+        {
+            release = await Updater.CheckAsync(current, settings.PreReleases);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            if (!automatic)
+            {
+                SetStatus($"Could not look for a new version: {ex.Message}");
+            }
+
+            return null;
+        }
+
+        (settings with { LastCheck = DateTimeOffset.UtcNow }).Save();
+        if (release is null)
+        {
+            if (!automatic)
+            {
+                SetStatus(current.Major == 0 ? "No release found newer than this build" : $"Sinew Studio {current} is the newest version");
+            }
+
+            return null;
+        }
+
+        if (automatic && settings.Ignored == release.Number)
+        {
+            return null;
+        }
+
+        SetStatus($"Sinew Studio {release.Number} is out");
+        ShowUpdate(release, current);
+        return release;
+    }
+
+    private void ShowUpdate(Updates.StudioRelease release, Version current)
+    {
+        UpdatePopup?.Close();
+        var popup = UpdatePopup = new UpdateDialog(release, current, UpdateInstallation, Updater);
+        if (InstallerOverride is { } install)
+        {
+            popup.StartInstaller = install;
+        }
+        else
+        {
+            popup.InstallStarted += Close;
+        }
+
+        popup.Closed += (_, _) =>
+        {
+            if (UpdatePopup == popup)
+            {
+                UpdatePopup = null;
+            }
+
+            if (popup.Choice == UpdateChoice.Disable)
+            {
+                SetStatus("Automatic update checks are off; Settings, Updates turns them on");
+            }
+            else if (popup.Choice == UpdateChoice.Ignore)
+            {
+                SetStatus($"Studio will not offer {release.Number} again");
+            }
+        };
+        _ = popup.ShowDialog(this);
+    }
+
     /// <summary>Opens the Settings window at <paramref name="section"/>, or brings the open one forward.</summary>
     internal SettingsWindow OpenSettings(string section)
     {
@@ -1632,6 +1741,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
         var settings = _settings = new SettingsWindow(_agent, section);
         settings.CompletionChanged += CompletionSettingsChanged;
+        settings.CheckForUpdates = () => CheckForUpdatesAsync(automatic: false);
         settings.TryCompletion = async chosen =>
         {
             var (provider, _) = MakeCompletionSource(chosen);

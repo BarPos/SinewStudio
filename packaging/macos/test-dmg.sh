@@ -5,7 +5,8 @@
 #
 # Copies the app out of the mounted image into a fresh Applications folder, checks its signature and Info.plist,
 # runs the smoke test from inside the app, and starts it once more through Launch Services (open), as a double
-# click in Finder does, so the app starts with Finder's working folder and PATH.
+# click in Finder does, so the app starts with Finder's working folder and PATH. Last it runs the in-app updater's
+# swap on an older copy of the app.
 set -euo pipefail
 
 dmg=$1
@@ -39,4 +40,16 @@ open -W -n --stdout "$work/open.txt" --stderr "$work/open-err.txt" "$app" --args
 cat "$work/open.txt"
 grep -q '^smoke test passed' "$work/open.txt"
 grep -q '^ok    startup environment' "$work/open.txt"
-echo "The disk image installs and runs"
+
+echo "In-app update: swap an older copy of the app for the one in the disk image"
+old="$work/Updated/Sinew Studio.app"
+mkdir -p "$work/Updated"
+ditto "$app" "$old"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 0.0.0.0' "$old/Contents/Info.plist"
+"$app/Contents/MacOS/sinew-studio" --apply-update "$dmg" "$old"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$old/Contents/Info.plist")" = "$version"
+codesign --verify --deep --strict "$old"
+test ! -e "$work/Updated/.Sinew Studio.app.new"
+test ! -e "$work/Updated/.Sinew Studio.app.old"
+"$old/Contents/MacOS/sinew-studio" --version | grep -q "Sinew Studio $version"
+echo "The disk image installs, runs and updates"

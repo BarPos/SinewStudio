@@ -65,6 +65,10 @@ The Reports pane uses WPE WebKit when it is installed. With only WebKitGTK (for 
 
 Started from Finder or the Start menu, Studio moves from `/` or its own folder to your home folder, and on macOS it takes the folders your login shell adds to `PATH`, so it finds `npx` (for the Claude agent) as a terminal would.
 
+## Updates
+
+Studio looks for a new release on GitHub a few seconds after it starts, at most once a day. When one is out it shows a popup with Update, Ignore (skip that version) and Disable automatic checks. Update downloads the MSI or disk image for your machine, checks it against the release's `SHA256SUMS`, closes Studio, installs it and starts the new version. Installed from a zip, Update opens the release page instead. Settings (Updates) turns automatic checks and pre-releases on or off, and Help: Check for updates checks now. Development builds (version 0) never check.
+
 ## How it is built
 
 | Part | Library |

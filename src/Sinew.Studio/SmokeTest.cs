@@ -354,6 +354,49 @@ internal static class SmokeTest
             await clearing.WaitAsync(TimeSpan.FromSeconds(10));
             Check("environment: clear all", window.EnvironmentPane.Bindings.Count == 0, string.Join(", ", window.EnvironmentPane.Bindings.Select(b => b.Name)));
 
+            // Updates: a newer release on a stand-in GitHub on this computer; Update downloads the installer and checks
+            // it against SHA256SUMS. Nothing is installed: the installer is replaced.
+            {
+                byte[] installer = System.Text.Encoding.UTF8.GetBytes("pretend installer " + Guid.NewGuid());
+                string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(installer));
+                using var feed = new FileServer();
+                string name = "sinew-studio-2099.1.2.3.abcdef0-win-x64.msi";
+                feed.Files["/sums"] = System.Text.Encoding.UTF8.GetBytes($"{hash}  {name}\n");
+                feed.Files["/" + name] = installer;
+                string releases =
+                    $$"""
+                    [{"tag_name":"v2099.1.2.3.abcdef0","html_url":"https://github.com/BarPos/SinewStudio/releases/tag/v2099.1.2.3.abcdef0","draft":false,"prerelease":true,
+                      "assets":[{"name":"{{name}}","browser_download_url":"{{feed.Url}}/{{name}}","size":{{installer.Length}}},{"name":"SHA256SUMS","browser_download_url":"{{feed.Url}}/sums","size":80}]},
+                     {"tag_name":"v2000.1.1.1.aaaaaaa","html_url":"https://github.com/BarPos/SinewStudio/releases/tag/v2000.1.1.1.aaaaaaa","draft":false,"prerelease":false,"assets":[]}]
+                    """;
+                feed.Files["/releases"] = System.Text.Encoding.UTF8.GetBytes(releases);
+                window.Updater = new Updates.Updater(Updates.Updater.MakeClient(), new Uri(feed.Url + "/releases"));
+                window.UpdateInstallation = new Updates.Installation(Updates.InstallKind.WindowsInstaller, folder, "x64");
+                string? installed = null;
+                window.InstallerOverride = path => installed = path;
+                var found = await window.CheckForUpdatesAsync(automatic: false, current: new Version(2026, 12, 1, 1));
+                var popup = window.UpdatePopup;
+                await Task.Delay(300);
+                if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } updateShot && popup is not null)
+                {
+                    SaveScreenshot(popup, Path.ChangeExtension(updateShot, null) + "-update.png");
+                }
+
+                if (popup is not null)
+                {
+                    await popup.UpdateAsync();
+                }
+
+                bool checkedFile = installed is not null && File.Exists(installed) && (await File.ReadAllBytesAsync(installed)).SequenceEqual(installer);
+                popup?.Close();
+                Check("update popup downloads and checks the new version",
+                    found?.Number == "2099.1.2.3" && popup is not null && checkedFile,
+                    $"found {found?.Number ?? "nothing"}, popup {popup is not null}, downloaded {installed ?? "nothing"}, {popup?.Status}");
+                window.Updater = Updates.Updater.Default;
+                window.InstallerOverride = null;
+                window.UpdateInstallation = Updates.Installation.Current;
+            }
+
             // CI keeps a picture of the window from every platform, with a script and its charts on show.
             string demo = Path.Combine(folder, "sales.snw");
             await File.WriteAllTextAsync(demo, $"sales = read csv \"{csv}\"\nshow sales\nshow chart(sales, x: a, y: b) + line()\ntotal = sales | summarize total = sum(b)\n");
@@ -460,5 +503,65 @@ internal static class SmokeTest
         }
 
         return true;
+    }
+
+    /// <summary>A tiny HTTP server on this computer that serves fixed files, for checks that must not reach the internet.</summary>
+    private sealed class FileServer : IDisposable
+    {
+        private readonly System.Net.Sockets.TcpListener _listener = new(System.Net.IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+
+        public FileServer()
+        {
+            _listener.Start();
+            Url = $"http://127.0.0.1:{((System.Net.IPEndPoint)_listener.LocalEndpoint).Port}";
+            _ = Task.Run(ServeAsync);
+        }
+
+        public string Url { get; }
+
+        public Dictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
+
+        public void Dispose()
+        {
+            _stop.Cancel();
+            _listener.Stop();
+        }
+
+        private async Task ServeAsync()
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                System.Net.Sockets.TcpClient client;
+                try
+                {
+                    client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or System.Net.Sockets.SocketException or ObjectDisposedException)
+                {
+                    return;
+                }
+
+                _ = Task.Run(async () =>
+                {
+                    using (client)
+                    {
+                        var stream = client.GetStream();
+                        var reader = new StreamReader(stream, System.Text.Encoding.ASCII);
+                        string requestLine = await reader.ReadLineAsync() ?? "";
+                        while (await reader.ReadLineAsync() is { Length: > 0 })
+                        {
+                        }
+
+                        string path = requestLine.Split(' ') is [_, var p, ..] ? p : "/";
+                        byte[] body = Files.TryGetValue(path, out var found) ? found : [];
+                        string status = found is null ? "404 Not Found" : "200 OK";
+                        byte[] head = System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+                        await stream.WriteAsync(head);
+                        await stream.WriteAsync(body);
+                    }
+                });
+            }
+        }
     }
 }

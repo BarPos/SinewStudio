@@ -26,7 +26,7 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [x] Files pane and Open folder; Settings window
 - [x] Installers: a disk image per Mac (`Sinew Studio.app`, macOS 14 or later) and an MSI per Windows architecture (Program Files, Start menu, `.snw` and `.snwnb` file types, upgrades in place), in every release; CI installs from each, runs the smoke test from the installed app and uninstalls the MSI
 - [x] App icon on every platform; started from Finder or the Start menu, Studio works in the home folder and (on macOS) finds `npx` on the login shell's `PATH`
-- [ ] Auto-updater: a popup when a new version is out, with Update, Ignore (skip that version) and Disable automatic checks
+- [x] Auto-updater: a popup when a new version is out, with Update, Ignore (skip that version) and Disable automatic checks; Settings (Updates) and Help: Check for updates; the download is checked against the release's `SHA256SUMS`; the MSI or the Mac app is replaced and Studio starts again; a zip install opens the release page
 - [ ] Project tree and tasks from `sinew.toml`
 - [ ] Test explorer for `sinew test`
 - [ ] Keymaps
