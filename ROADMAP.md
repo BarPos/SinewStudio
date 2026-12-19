@@ -30,7 +30,7 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [x] Project tree and tasks from `sinew.toml`: the Files pane, and a Tasks pane that runs the project, `sinew check` and each task, with Stop
 - [x] Test explorer for `sinew test`: run all or one, pass or fail per test with the reason, update a golden file
 - [x] Keymaps: Studio's own, RStudio's or VS Code's keys, and your own for any command, in Settings (Keyboard); comment lines, insert a pipe, clear the console and focus the editor got commands
-- [ ] Offline help
+- [x] Offline help: the Help pane shows the Sinew reference that the bundled `sinew` carries (no network), with search, links between pages, Copy and Run on examples, and F1 on a word opens its section
 - [ ] Gate: v1.0 on the GitHub release
 
 ## M3 checklist
