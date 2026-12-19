@@ -96,6 +96,37 @@ internal static class SmokeTest
             RunOutcome explained = await window.RunAsync("explain points");
             RunOutcome why = await window.RunAsync("why points[2]");
             Check("explain and why", explained.Success && why.Success && explained.Output.Contains("points.csv", StringComparison.Ordinal), explained.Error ?? why.Error ?? "");
+
+            // RStudio-style environment management: open a value as text, import a file, remove values, filter.
+            await window.RunAsync("xs = [1, 2, 3]\nperson = {name: \"Ada\", age: 36}");
+            var valueTab = await window.ViewValueAsync("person");
+            await window.ImportDataAsync(csv, "imported");
+            bool imported = window.EnvironmentPane.Bindings.Any(b => b.Name == "imported" && b.Type == "table") && window.ConsolePane.Transcript.Contains("> imported = read csv", StringComparison.Ordinal);
+            window.EnvironmentPane.Show(window.EnvironmentPane.Bindings);
+            window.EnvironmentPane.Select("xs", "imported");
+            var removing = new TaskCompletionSource();
+            window.EnvironmentPane.RemoveRequested += Done;
+            void Done(IReadOnlyList<string> names) => removing.TrySetResult();
+            window.EnvironmentPane.RemoveSelected();
+            await removing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            window.EnvironmentPane.RemoveRequested -= Done;
+            await WaitUntilAsync(() => !window.EnvironmentPane.Bindings.Any(b => b.Name is "xs" or "imported"));
+            bool removed = !window.EnvironmentPane.Bindings.Any(b => b.Name is "xs" or "imported") && window.EnvironmentPane.Bindings.Any(b => b.Name == "points");
+            bool unbound = (await window.RunAsync("xs")).Success == false;
+            window.EnvironmentPane.Filter = "pers";
+            bool filtered = window.EnvironmentPane.Shown.Select(b => b.Name).SequenceEqual(["person"]);
+            window.EnvironmentPane.Filter = "";
+            if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } environmentShot)
+            {
+                window.ShowTool("Environment");
+                window.EnvironmentPane.Select("points");
+                await Task.Delay(300);
+                SaveScreenshot(window, Path.ChangeExtension(environmentShot, null) + "-environment.png");
+            }
+
+            Check("environment: open, import, remove, filter",
+                valueTab?.Text.Contains("Ada", StringComparison.Ordinal) == true && imported && removed && unbound && filtered,
+                $"value {valueTab?.Text.Length ?? 0} chars, imported {imported}, removed {removed}, unbound after removal {unbound}, filtered {filtered}");
             var asking = window.RunAsync("who = ask(\"Your name?\")\n\"Hello, {who}\"");
             QuestionDialog? question = null;
             for (int i = 0; i < 100 && question is null; i++)
@@ -311,10 +342,17 @@ internal static class SmokeTest
             }
 
             // The Claude API source, against a stand-in server on this computer: the request and the reply go through
-            // the Anthropic SDK as they would to the real API, so a Native AOT build shows whether the SDK works in it.
+            // Studio's HTTP client as they would to the real API, so a Native AOT build shows that the JSON works in it.
             var (claudeSuggestion, claudeRequest) = await ClaudeRoundTripAsync();
             var sentToClaude = claudeRequest.Length > 0 ? System.Text.Json.Nodes.JsonNode.Parse(claudeRequest) : null;
             Check("Claude completion request", claudeSuggestion == "sum(b)" && sentToClaude?["model"]?.GetValue<string>() == "claude-opus-5-5" && (sentToClaude["messages"]?[0]?["content"]?.GetValue<string>() ?? "").Contains("<CURSOR>", StringComparison.Ordinal), claudeSuggestion);
+
+            // Clear all asks first; answering Remove all empties the session.
+            var clearing = window.ClearEnvironmentAsync(confirm: true);
+            await WaitUntilAsync(() => Views.Dialogs.Pending is not null);
+            Views.Dialogs.Pending?.Close("Remove all");
+            await clearing.WaitAsync(TimeSpan.FromSeconds(10));
+            Check("environment: clear all", window.EnvironmentPane.Bindings.Count == 0, string.Join(", ", window.EnvironmentPane.Bindings.Select(b => b.Name)));
 
             // Updates: a newer release on a stand-in GitHub on this computer; Update downloads the installer and checks
             // it against SHA256SUMS. Nothing is installed: the installer is replaced.

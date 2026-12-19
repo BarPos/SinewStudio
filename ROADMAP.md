@@ -55,7 +55,8 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [x] Question dialogs for `ask`, `confirm` and `choose`; cancelling one stops the run
 - [x] `.snwnb` notebooks: text and code cells, run a cell (Shift+Enter) or all, outputs under each cell, Render to HTML (engine support in BarPos/Sinew#33)
 - [x] Notebook cells get errors as you type from `sinew lsp`: the whole notebook goes to the server, which checks its code cells as one program, and each problem is underlined in its cell and listed under it
-- [ ] Gate: a preview build for testers
+- [x] Gate: a preview build for testers (pre-releases on GitHub)
+- [x] Environment pane as in RStudio: values grouped as Data, Values and Functions; filter by name; open any value (a table in the data viewer, a chart in Plots, anything else as text in a tab); remove the selected values (Delete) or all of them (Clear all, after asking); Import… reads a CSV, Excel, JSON, Parquet or Arrow file into a table by running its `read` line in the console (engine support in BarPos/Sinew, `Remove`, `ClearBindings` and `GetText`)
 - [x] Charts from `show` lines go to Plots (and under notebook cells), not only a run's last value
 - [x] Themes (Light, Paper, Dark, Midnight, Plum, Ember, High contrast, or following the system), chosen in Settings
 - [x] Command palette (Ctrl+Shift+P) and Go to file (Ctrl+P); on macOS the commands are also in the menu bar

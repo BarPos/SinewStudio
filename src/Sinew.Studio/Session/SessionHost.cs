@@ -108,6 +108,37 @@ internal sealed class SessionHost : IDisposable
         }
     }
 
+    /// <summary>Removes the named bindings from the session; returns the names that were bound.</summary>
+    public Task<IReadOnlyList<string>> RemoveAsync(IEnumerable<string> names, CancellationToken cancellationToken = default)
+        => WithEngineAsync<IReadOnlyList<string>>(engine => [.. names.Where(engine.Remove)], cancellationToken);
+
+    /// <summary>Removes every binding from the session, as RStudio's broom does.</summary>
+    public Task ClearAsync(CancellationToken cancellationToken = default)
+        => WithEngineAsync(engine =>
+        {
+            engine.ClearBindings();
+            return true;
+        }, cancellationToken);
+
+    /// <summary>The whole value bound to <paramref name="name"/> as the console prints it; null when it is not bound.</summary>
+    public Task<string?> GetTextAsync(string name, CancellationToken cancellationToken = default)
+        => WithEngineAsync(engine => engine.GetText(name), cancellationToken);
+
+    // Waits for the run in progress, then calls the engine on a worker thread.
+    private async Task<T> WithEngineAsync<T>(Func<SinewEngine, T> call, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => call(_engine), CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>The rows of the table bound to <paramref name="name"/>, running it if needed; null when it is not a table.</summary>
     public async Task<Apache.Arrow.RecordBatch?> GetTableAsync(string name, CancellationToken cancellationToken = default)
     {
