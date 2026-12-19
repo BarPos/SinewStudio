@@ -27,8 +27,13 @@ internal sealed class HelpView : DockPanel
     private Task<SinewDocs?>? _loading;
     private bool _filling;
 
-    public HelpView()
+    private readonly bool _preview;
+    private string? _previewFolder;
+
+    /// <summary>The reference pane, or with <paramref name="preview"/> a Markdown preview: no page list or search, and links to files open them in Studio.</summary>
+    public HelpView(bool preview = false)
     {
+        _preview = preview;
         _back = Ui.Flat("←", "Back");
         _back.IsEnabled = false;
         _back.Click += (_, _) => GoBack();
@@ -54,12 +59,35 @@ internal sealed class HelpView : DockPanel
         _search.Margin = new Thickness(6, 0, 0, 0);
         bar.Children.Add(_search);
         SetDock(bar, Avalonia.Controls.Dock.Top);
-        Children.Add(bar);
+        if (!preview)
+        {
+            Children.Add(bar);
+        }
+
         _scroller = new ScrollViewer { Content = _content, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         Children.Add(_scroller);
         _scroller.LayoutUpdated += (_, _) => ApplyPendingScroll();
-        _content.Children.Add(Ui.EmptyState("Sinew reference", "Opens here when you first show Help (F1 looks up the word at the cursor)."));
+        if (!preview)
+        {
+            _content.Children.Add(Ui.EmptyState("Sinew reference", "Opens here when you first show Help (F1 looks up the word at the cursor)."));
+        }
     }
+
+    /// <summary>A link in a previewed Markdown file to another file: its full path and the heading after #, if any.</summary>
+    public event Action<string, string?>? FileLinkFollowed;
+
+    /// <summary>Shows <paramref name="markdown"/> rendered, keeping the scroll position; links are read from <paramref name="folder"/>.</summary>
+    public void ShowMarkdown(string markdown, string? folder)
+    {
+        _previewFolder = folder;
+        var offset = _scroller.Offset;
+        var (_, blocks) = MarkdownDoc.Parse(markdown);
+        Render(blocks, footer: null);
+        _scroller.Offset = offset;
+    }
+
+    /// <summary>The blocks the preview shows, for tests.</summary>
+    internal int BlockCount => _content.Children.Count;
 
     /// <summary>The reference, once loaded.</summary>
     public SinewDocs? Docs { get; private set; }
@@ -238,11 +266,13 @@ internal sealed class HelpView : DockPanel
         _pendingAnchor = null;
     }
 
-    private void Render(DocPage page)
+    private void Render(DocPage page) => Render(page.Blocks, $"From sinew {Docs?.Version}");
+
+    private void Render(IReadOnlyList<DocBlock> blocks, string? footer)
     {
         _content.Children.Clear();
         _anchors.Clear();
-        foreach (var block in page.Blocks)
+        foreach (var block in blocks)
         {
             Control control = block switch
             {
@@ -263,7 +293,10 @@ internal sealed class HelpView : DockPanel
             _content.Children.Add(control);
         }
 
-        _content.Children.Add(new TextBlock { Text = $"From sinew {Docs?.Version}", Classes = { "hint" }, FontSize = 11, Margin = new Thickness(0, 12, 0, 0) });
+        if (footer is not null)
+        {
+            _content.Children.Add(new TextBlock { Text = footer, Classes = { "hint" }, FontSize = 11, Margin = new Thickness(0, 12, 0, 0) });
+        }
     }
 
     private Control Heading(DocHeading heading)
@@ -330,6 +363,20 @@ internal sealed class HelpView : DockPanel
         }
 
         string[] parts = target.Split('#', 2);
+        if (_preview)
+        {
+            if (parts[0].Length == 0)
+            {
+                ScrollTo(parts.Length > 1 ? parts[1] : null);
+            }
+            else if (_previewFolder is not null && !target.Contains("://", StringComparison.Ordinal))
+            {
+                FileLinkFollowed?.Invoke(Path.GetFullPath(Path.Combine(_previewFolder, Uri.UnescapeDataString(parts[0]))), parts.Length > 1 ? parts[1] : null);
+            }
+
+            return;
+        }
+
         string page = parts[0].Length == 0 ? Page?.Name ?? "" : Path.GetFileNameWithoutExtension(parts[0]);
         string? anchor = parts.Length > 1 ? parts[1] : null;
         if (Docs?.Find(page) is null)
@@ -363,7 +410,7 @@ internal sealed class HelpView : DockPanel
             }
         };
         buttons.Children.Add(copy);
-        if (code.Language is "sinew" or "")
+        if (code.Language is "sinew" || (code.Language is "" && !_preview))
         {
             var run = Ui.Flat("Run", "Run the example in the console");
             run.Click += (_, _) => RunRequested?.Invoke(code.Code);

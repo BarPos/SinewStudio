@@ -19,22 +19,39 @@ internal sealed class LanguageFeatures : IAsyncDisposable
     private readonly DispatcherTimer _changeTimer;
     private LanguageClient? _client;
     private CompletionWindow? _completion;
-    private string _uri;
+    private string? _uri;
     private int _completionRequest;
     private string? _notebookUri;
     private Func<string>? _notebookText;
     private bool _notebookOpen;
 
-    public LanguageFeatures(TextEditor editor, string uri)
+    public LanguageFeatures(TextEditor editor, string? uri)
     {
         _editor = editor;
         _uri = uri;
         _editor.TextArea.TextView.BackgroundRenderers.Add(_renderer);
         _changeTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, async (_, _) => await FlushChangesAsync());
-        _editor.Document.TextChanged += (_, _) =>
+        // Each open file has its own document; the editor shows one at a time.
+        EventHandler changed = (_, _) =>
         {
-            _changeTimer.Stop();
-            _changeTimer.Start();
+            if (_uri is not null)
+            {
+                _changeTimer.Stop();
+                _changeTimer.Start();
+            }
+        };
+        _editor.Document.TextChanged += changed;
+        _editor.DocumentChanged += (_, e) =>
+        {
+            if (e.OldDocument is { } old)
+            {
+                old.TextChanged -= changed;
+            }
+
+            if (e.NewDocument is { } now)
+            {
+                now.TextChanged += changed;
+            }
         };
         _editor.TextArea.TextEntered += OnTextEntered;
         _editor.TextArea.TextView.PointerHover += OnPointerHover;
@@ -74,7 +91,11 @@ internal sealed class LanguageFeatures : IAsyncDisposable
         {
             _client = await LanguageClient.StartAsync(sinew, rootPath);
             _client.DiagnosticsPublished += OnDiagnostics;
-            await _client.OpenAsync(_uri, _editor.Text);
+            if (_uri is not null)
+            {
+                await _client.OpenAsync(_uri, _editor.Text);
+            }
+
             await OpenNotebookOnServerAsync();
             Status = $"sinew lsp {_client.ServerVersion}";
         }
@@ -85,17 +106,38 @@ internal sealed class LanguageFeatures : IAsyncDisposable
         }
     }
 
-    /// <summary>Tells the server the file now lives at <paramref name="uri"/> (after Save as or Open).</summary>
-    public async Task ReopenAsync(string uri)
+    /// <summary>Whether the editor shows a Sinew script, which the server checks; false for other text files.</summary>
+    public bool IsSinewFile => _uri is not null;
+
+    /// <summary>
+    /// Tells the server the editor now shows the script at <paramref name="uri"/> (after Save as, Open or switching
+    /// tabs), or, with null, a file that is not Sinew: then nothing is sent and no problems are shown.
+    /// </summary>
+    public async Task ReopenAsync(string? uri)
     {
-        string old = _uri;
+        string? old = _uri;
         _uri = uri;
+        _changeTimer.Stop();
+        if (uri is null)
+        {
+            _renderer.Diagnostics = [];
+            _editor.TextArea.TextView.InvalidateLayer(_renderer.Layer);
+            DiagnosticsChanged?.Invoke();
+        }
+
         if (_client is { IsRunning: true } client)
         {
             await Quietly(async () =>
             {
-                await client.CloseAsync(old);
-                await client.OpenAsync(uri, _editor.Text);
+                if (old is not null)
+                {
+                    await client.CloseAsync(old);
+                }
+
+                if (uri is not null)
+                {
+                    await client.OpenAsync(uri, _editor.Text);
+                }
             });
         }
     }
@@ -144,23 +186,23 @@ internal sealed class LanguageFeatures : IAsyncDisposable
 
     public async Task SavedAsync()
     {
-        if (_client is { IsRunning: true } client)
+        if (_client is { IsRunning: true } client && _uri is { } uri)
         {
-            await Quietly(() => client.SaveAsync(_uri, _editor.Text));
+            await Quietly(() => client.SaveAsync(uri, _editor.Text));
         }
     }
 
     /// <summary>Formats the whole file with <c>sinew fmt</c>'s rules. Returns false when nothing changed.</summary>
     public async Task<bool> FormatAsync()
     {
-        if (_client is not { IsRunning: true } client)
+        if (_client is not { IsRunning: true } client || _uri is not { } uri)
         {
             return false;
         }
 
         await FlushChangesAsync();
         IReadOnlyList<LspTextEdit> edits = [];
-        await Quietly(async () => edits = await client.FormatAsync(_uri));
+        await Quietly(async () => edits = await client.FormatAsync(uri));
         if (edits.Count == 0)
         {
             return false;
@@ -191,11 +233,11 @@ internal sealed class LanguageFeatures : IAsyncDisposable
     public async Task FlushChangesAsync()
     {
         _changeTimer.Stop();
-        if (_client is { IsRunning: true } client)
+        if (_client is { IsRunning: true } client && _uri is { } uri)
         {
             try
             {
-                await client.ChangeAsync(_uri, _editor.Text);
+                await client.ChangeAsync(uri, _editor.Text);
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {
@@ -226,6 +268,11 @@ internal sealed class LanguageFeatures : IAsyncDisposable
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (uri != _uri)
+            {
+                return; // the editor moved on to another file meanwhile
+            }
+
             string text = _editor.Text;
             _renderer.Diagnostics = diagnostics
                 .Select(d =>
@@ -243,7 +290,7 @@ internal sealed class LanguageFeatures : IAsyncDisposable
 
     private async void OnTextEntered(object? sender, TextInputEventArgs e)
     {
-        if (_completion is not null || e.Text is not { Length: 1 } typed)
+        if (_completion is not null || _uri is null || e.Text is not { Length: 1 } typed)
         {
             return;
         }
@@ -266,7 +313,7 @@ internal sealed class LanguageFeatures : IAsyncDisposable
 
     private async Task ShowCompletionAsync()
     {
-        if (_client is not { IsRunning: true } client)
+        if (_client is not { IsRunning: true } client || _uri is null)
         {
             return;
         }
@@ -277,7 +324,7 @@ internal sealed class LanguageFeatures : IAsyncDisposable
         IReadOnlyList<LspCompletion> items;
         try
         {
-            items = await client.CompleteAsync(_uri, position);
+            items = await client.CompleteAsync(_uri!, position);
         }
         catch (Exception ex) when (ex is IOException or LspException or OperationCanceledException)
         {
@@ -328,11 +375,11 @@ internal sealed class LanguageFeatures : IAsyncDisposable
 
         int offset = _editor.Document.GetOffset(position.Value.Location);
         string? tip = _renderer.At(offset)?.Message;
-        if (tip is null && _client is { IsRunning: true } client)
+        if (tip is null && _client is { IsRunning: true } client && _uri is { } uri)
         {
             try
             {
-                tip = await client.HoverAsync(_uri, TextPositions.PositionOf(_editor.Text, offset));
+                tip = await client.HoverAsync(uri, TextPositions.PositionOf(_editor.Text, offset));
             }
             catch (Exception ex) when (ex is IOException or LspException or OperationCanceledException)
             {

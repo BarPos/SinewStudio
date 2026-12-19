@@ -14,7 +14,9 @@ Download Studio from the [releases](https://github.com/BarPos/SinewStudio/releas
 
 - An editor with Sinew syntax colours, from the same TextMate grammar as the VS Code extension.
 - Errors and warnings underlined as you type, completion, hover and Format (**Shift+Alt+F**), from `sinew lsp`, the language server the VS Code extension uses. The status bar counts the problems.
-- **Ctrl+N** starts a new file, **Ctrl+O** opens a `.snw` file, **Ctrl+S** saves it (formatted), **Ctrl+Shift+S** saves it under another name.
+- **Ctrl+N** starts a new file, **Ctrl+O** opens files, **Ctrl+S** saves the one in front (Sinew scripts are formatted), **Ctrl+Shift+S** saves it under another name.
+- Every file opens in a tab of its own, next to the others, and keeps its text, cursor, undo history and unsaved changes while you work in another tab. Closing a tab with unsaved changes asks whether to save first. Opening a file that is already open goes to its tab.
+- Any text file opens: CSV, JSON, TOML, YAML, SQL and others, highlighted when a grammar fits. Markdown (`.md`) shows a live preview beside the editor, as VS Code does; its links open other files and its `sinew` code blocks have a Run button. Files that are not text, such as pictures and spreadsheets, are not opened in the editor, and only Sinew scripts and notebooks run.
 - **Folder** (**Ctrl+Shift+O**) opens a folder as the project. The Files pane lists it; a double click opens a script or notebook. When a file changes on disk, the editor shows the change at once (Ctrl+Z undoes it); with unsaved changes it asks first.
 - The Tasks pane shows the project from its `sinew.toml`: **Run the project** (`sinew run`), **Check** (`sinew check`) and a **Run** button for every task in `[tasks]`, with the output underneath and **Stop**.
 - The Tests pane lists the `.snw` and `.snwnb` files under `tests/` and runs them with `sinew test`: **Run all**, **Run** for the selected test, and **Update** to write its golden `.out` file from what it prints now. Each test shows a tick or a cross; a failed one shows why underneath, and a double click opens it. **Run all tests** is also in the command palette.

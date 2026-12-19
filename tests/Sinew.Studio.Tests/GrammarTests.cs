@@ -32,6 +32,13 @@ public sealed class GrammarTests
     }
 
     [Fact]
-    public void Other_languages_are_not_offered()
-        => Assert.Null(new SinewRegistryOptions(ThemeName.LightPlus).GetGrammar("source.python"));
+    public void Other_languages_come_from_the_bundled_grammars()
+    {
+        var options = new SinewRegistryOptions(ThemeName.LightPlus);
+        Assert.NotNull(options.GetGrammar("source.python"));
+        Assert.Equal("text.html.markdown", options.ScopeFor("notes.md"));
+        Assert.Equal("source.sinew", options.ScopeFor("report.snw"));
+        Assert.Null(options.ScopeFor("data.csv"));
+        Assert.NotNull(options.GetGrammar(SinewRegistryOptions.PlainScopeName));
+    }
 }

@@ -52,6 +52,14 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly Dictionary<string, (Document Document, DataView View)> _dataViews = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (Document Document, ValueView View)> _valueViews = new(StringComparer.Ordinal);
     private Document _editorDocument = null!;
+    private readonly List<OpenFile> _openFiles = [];
+    private OpenFile _active = null!;
+    private readonly SinewRegistryOptions _registry;
+    private readonly Grid _markdownSplit;
+    private readonly HelpView _preview;
+    private readonly DispatcherTimer _previewTimer;
+    private bool _switching;
+    private OpenFile? _closingConfirmed;
     private readonly DockPanel _editorPanel;
     private readonly LanguageFeatures _language;
     private readonly NotebookView _notebook;
@@ -98,21 +106,24 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         var questions = new DialogUserInput(() => this, text => _console!.WriteOutput(text), () => Dispatcher.UIThread.Post(() => CancelRun()));
         _session = new SessionHost(file is null ? _project : Path.GetDirectoryName(file), questions);
 
+        string? startText = file is not null && File.Exists(file) ? File.ReadAllText(file) : null;
+        var first = AddOpenFile(file, startText ?? SampleCode, startText);
+        _active = first;
         _editor = new TextEditor
         {
             ShowLineNumbers = true,
             FontSize = 13.5,
             Padding = new Avalonia.Thickness(6, 8, 0, 0),
-            Text = file is not null && File.Exists(file) ? File.ReadAllText(file) : SampleCode,
+            Document = first.Text,
         };
-        _savedText = file is not null && File.Exists(file) ? _editor.Text : null;
+        _savedText = startText;
         _editor.Options.ConvertTabsToSpaces = true;
         _editor.Options.IndentationSize = 2;
-        _textMate = _editor.InstallTextMate(new SinewRegistryOptions(EditorTheme.TextMateTheme));
-        _textMate.SetGrammar(SinewRegistryOptions.ScopeName);
+        _registry = new SinewRegistryOptions(EditorTheme.TextMateTheme);
+        _textMate = _editor.InstallTextMate(_registry);
+        _textMate.SetGrammar(_registry.ScopeFor(first.Kind == FileKind.Notebook ? null : file) ?? SinewRegistryOptions.ScopeName);
         _editorTheme = EditorTheme.Track(_editor, _textMate);
         _editor.AddHandler(KeyDownEvent, OnEditorKeyDown, RoutingStrategies.Tunnel);
-        _editor.Document.TextChanged += (_, _) => MarkDirty();
         _notebook = new NotebookView();
         _notebook.Changed += MarkDirty;
         _notebook.Changed += () =>
@@ -130,7 +141,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _notebook.RunRequested += RunCellAsync;
         _notebook.RunAllRequested += async () => await RunAllCellsAsync();
         _notebook.RenderRequested += async () => await RenderNotebookAsync();
-        _language = new LanguageFeatures(_editor, DocumentUri(NotebookText.IsNotebook(file) ? null : file));
+        _language = new LanguageFeatures(_editor, first.Kind == FileKind.Sinew ? DocumentUri(file) : null);
         _language.DiagnosticsChanged += () => SetStatus(_status);
         _language.NotebookDiagnostics += _notebook.ShowProblems;
         _inline = new InlineCompletion(
@@ -138,7 +149,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             () => CompletionSource,
             CompletionNamesAsync,
             () => _file is null ? "untitled.snw" : Path.GetFileName(_file),
-            () => _language.IsCompletionOpen);
+            () => _language.IsCompletionOpen || !_language.IsSinewFile);
         _inline.Busy += busy =>
         {
             if (busy)
@@ -209,6 +220,25 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         DockPanel.SetDock(_diskBar, Avalonia.Controls.Dock.Top);
         _editorPanel = new DockPanel { Children = { _diskBar, _editorContent } };
         _editorContent.Content = _editor;
+
+        // Markdown files get a preview beside the editor, updated as you type.
+        _preview = new HelpView(preview: true);
+        _preview.RunRequested += async code => await RunAsync(code);
+        _preview.FileLinkFollowed += async (path, _) => await OpenFromFilesAsync(path);
+        _previewTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(300), DispatcherPriority.Background, (_, _) =>
+        {
+            _previewTimer!.Stop();
+            UpdatePreview();
+        });
+        _previewTimer.Stop();
+        _markdownSplit = new Grid { ColumnDefinitions = new ColumnDefinitions("*,4,*") };
+        var previewSplitter = new GridSplitter { ResizeDirection = Avalonia.Controls.GridResizeDirection.Columns };
+        Grid.SetColumn(previewSplitter, 1);
+        var previewBorder = new Border { Child = _preview, Classes = { "preview" } };
+        Grid.SetColumn(previewBorder, 2);
+        _markdownSplit.Children.Add(previewSplitter);
+        _markdownSplit.Children.Add(previewBorder);
+        first.Host.Content = _editorPanel;
         _diskTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _diskTimer.Tick += async (_, _) =>
         {
@@ -227,13 +257,37 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             DefaultHostWindowLocator = () => new Dock.Avalonia.Controls.HostWindow(),
         };
         factory.WindowClosed += (_, _) => Dispatcher.UIThread.Post(RestoreMissing);
+        factory.ActiveDockableChanged += (_, e) =>
+        {
+            if (!_switching && FileOf(e.Dockable) is { } picked && picked != _active)
+            {
+                Dispatcher.UIThread.Post(async () => await ActivateAsync(picked));
+            }
+        };
+        factory.DockableClosing += (_, e) =>
+        {
+            if (FileOf(e.Dockable) is { } closing && (closing == _active ? _dirty : closing.Dirty) && closing != _closingConfirmed)
+            {
+                e.Cancel = true;
+                Dispatcher.UIThread.Post(async () => await CloseFileAsync(closing));
+            }
+        };
+        factory.DockableClosed += (_, e) =>
+        {
+            if (FileOf(e.Dockable) is { } closed)
+            {
+                Dispatcher.UIThread.Post(async () => await ForgetFileAsync(closed));
+            }
+        };
         var root = BuildLayout();
 
-        if (NotebookText.IsNotebook(file))
+        if (first.Kind == FileKind.Notebook)
         {
-            ShowNotebook(_editor.Text);
-            _editor.Text = "";
-            _dirty = false;
+            ShowNotebook(first.NotebookText ?? "");
+        }
+        else
+        {
+            ShowEditorFor(first);
         }
 
         factory.InitLayout(root);
@@ -362,8 +416,9 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     private void UpdateTitle()
     {
-        string name = _file is null ? (IsNotebookOpen ? "untitled.snwnb" : "untitled.snw") : Path.GetFileName(_file);
-        _editorDocument.Title = _dirty ? name + " •" : name;
+        _active.Dirty = _dirty;
+        string name = _active.Name;
+        _active.Tab.Title = _dirty ? name + " •" : name;
         Title = $"{name}{(_dirty ? " •" : "")} - Sinew Studio";
     }
 
@@ -371,75 +426,241 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Open a Sinew file",
-            AllowMultiple = false,
-            FileTypeFilter = [SinewFiles, FilePickerFileTypes.All],
+            Title = "Open files",
+            AllowMultiple = true,
+            FileTypeFilter = [FilePickerFileTypes.All, SinewFiles],
         });
-        if (files is not [var picked] || picked.TryGetLocalPath() is not { } path)
+        foreach (var picked in files)
         {
-            return;
-        }
+            if (picked.TryGetLocalPath() is not { } path)
+            {
+                continue;
+            }
 
-        try
-        {
-            await OpenFileAsync(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            SetStatus($"Could not open {path}: {ex.Message}");
+            try
+            {
+                await OpenFileAsync(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                SetStatus($"Could not open {path}: {ex.Message}");
+            }
         }
     }
 
-    /// <summary>Starts a new, unsaved script in the editor. With unsaved changes it does nothing and says so.</summary>
+    /// <summary>Starts a new, unsaved script in a new tab.</summary>
     internal async Task NewScriptAsync(string text = "", bool force = false)
     {
-        if (_dirty && !force)
-        {
-            SetStatus("Save the open file first, or Save as, before starting a new one");
-            return;
-        }
-
-        _file = null;
-        _editorContent.Content = _editor;
-        await _language.CloseNotebookAsync();
-        _editor.Text = text;
-        _editor.CaretOffset = 0;
-        await _language.ReopenAsync(DocumentUri(null));
-        _savedText = text;
-        _diskBar.IsVisible = false;
-        _dirty = false;
-        UpdateTitle();
-        _factory.SetActiveDockable(_editorDocument);
-        Watch();
+        var open = AddOpenFile(null, text, text);
+        _factory.AddDockable(_documents, open.Tab);
+        await ActivateAsync(open);
         SetStatus("New file");
         _editor.Focus();
     }
 
-    /// <summary>Shows <paramref name="path"/> in the editor in place of the current file.</summary>
+    /// <summary>
+    /// Shows <paramref name="path"/> in a tab of its own: the tab it already has when it is open, else a new one next
+    /// to the others (replacing an empty untitled file). Files that are not text are not opened.
+    /// </summary>
     internal async Task OpenFileAsync(string path)
     {
-        _file = Path.GetFullPath(path);
-        string text = await File.ReadAllTextAsync(_file);
-        if (NotebookText.IsNotebook(_file))
+        string full = Path.GetFullPath(path);
+        if (_openFiles.FirstOrDefault(f => SamePath(full, f.Path)) is { } already)
         {
-            ShowNotebook(text);
+            await ActivateAsync(already);
+            return;
+        }
+
+        if (!OpenFile.LooksLikeText(full))
+        {
+            SetStatus($"{Path.GetFileName(full)} is not a text file, so the editor cannot show it");
+            return;
+        }
+
+        string text = await File.ReadAllTextAsync(full);
+        var blank = _active is { IsBlank: true } && !_dirty ? _active : null;
+        var open = AddOpenFile(full, text, text);
+        _factory.AddDockable(_documents, open.Tab);
+        await ActivateAsync(open);
+        if (blank is not null && blank != open)
+        {
+            _closingConfirmed = blank;
+            _factory.CloseDockable(blank.Tab);
+        }
+
+        SetStatus($"Opened {full}");
+    }
+
+    /// <summary>The files open in tabs, in the order they were opened.</summary>
+    internal IReadOnlyList<OpenFile> OpenFiles => _openFiles;
+
+    /// <summary>The file in the active tab.</summary>
+    internal OpenFile ActiveFile => _active;
+
+    /// <summary>Closes a file's tab as its close button does: a file with unsaved changes asks first.</summary>
+    internal void CloseTab(OpenFile open) => _factory.CloseDockable(open.Tab);
+
+    private OpenFile AddOpenFile(string? path, string text, string? savedText)
+    {
+        var open = new OpenFile(path, OpenFile.KindOf(path), text, savedText);
+        // Typing marks the file changed; switching tabs swaps documents and raises no change.
+        open.Text.TextChanged += (_, _) =>
+        {
+            if (!_switching && _active == open)
+            {
+                MarkDirty();
+                if (open.Kind == FileKind.Markdown)
+                {
+                    _previewTimer.Stop();
+                    _previewTimer.Start();
+                }
+            }
+        };
+        _openFiles.Add(open);
+        return open;
+    }
+
+    private OpenFile? FileOf(IDockable? dockable) => _openFiles.FirstOrDefault(f => ReferenceEquals(f.Tab, dockable));
+
+    /// <summary>Puts <paramref name="open"/> in the editor: its text, caret, unsaved changes, highlighting and checks.</summary>
+    internal async Task ActivateAsync(OpenFile open)
+    {
+        if (open == _active && ReferenceEquals(open.Host.Content, _editorPanel))
+        {
+            _factory.SetActiveDockable(open.Tab);
+            return;
+        }
+
+        _switching = true;
+        try
+        {
+            // Keep what the tab being left holds.
+            var leaving = _active;
+            leaving.Dirty = _dirty;
+            leaving.SavedText = _savedText;
+            if (IsNotebookOpen)
+            {
+                leaving.NotebookText = _notebook.Text;
+            }
+            else
+            {
+                leaving.Caret = _editor.CaretOffset;
+            }
+
+            leaving.Host.Content = null;
+            _active = open;
+            open.Host.Content = _editorPanel;
+            _editorDocument = open.Tab;
+            _file = open.Path;
+            _savedText = open.SavedText;
+            _dirty = open.Dirty;
+            _diskBar.IsVisible = false;
+            if (open.Kind == FileKind.Notebook)
+            {
+                ShowNotebook(open.NotebookText ?? "");
+                await _language.ReopenAsync(null);
+            }
+            else
+            {
+                await _language.CloseNotebookAsync();
+                ShowEditorFor(open);
+                await _language.ReopenAsync(open.Kind == FileKind.Sinew ? DocumentUri(open.Path) : null);
+            }
+
+            _factory.SetActiveDockable(open.Tab);
+        }
+        finally
+        {
+            _switching = false;
+        }
+
+        UpdateTitle();
+        Watch();
+        SetStatus(_status);
+    }
+
+    /// <summary>Shows a script or text file in the editor, with its grammar, and Markdown with its preview.</summary>
+    private void ShowEditorFor(OpenFile open)
+    {
+        if (!ReferenceEquals(_editor.Document, open.Text))
+        {
+            _editor.Document = open.Text;
+        }
+
+        _editor.CaretOffset = Math.Min(open.Caret, open.Text.TextLength);
+        _textMate.SetGrammar(_registry.ScopeFor(open.Path ?? "untitled.snw") ?? SinewRegistryOptions.PlainScopeName);
+        if (open.Kind == FileKind.Markdown)
+        {
+            _editorContent.Content = null;
+            _markdownSplit.Children.Remove(_editor);
+            Grid.SetColumn(_editor, 0);
+            _markdownSplit.Children.Insert(0, _editor);
+            _editorContent.Content = _markdownSplit;
+            UpdatePreview();
         }
         else
         {
+            _markdownSplit.Children.Remove(_editor);
             _editorContent.Content = _editor;
-            await _language.CloseNotebookAsync();
-            _editor.Text = text;
-            _editor.CaretOffset = 0;
-            await _language.ReopenAsync(DocumentUri(_file));
+        }
+    }
+
+    private void UpdatePreview()
+    {
+        if (_active.Kind == FileKind.Markdown)
+        {
+            _preview.ShowMarkdown(_active.Text.Text, _active.Path is null ? _project : Path.GetDirectoryName(_active.Path));
+        }
+    }
+
+    /// <summary>The Markdown preview beside the editor, for the smoke test.</summary>
+    internal HelpView MarkdownPreview => _preview;
+
+    /// <summary>Asks whether to save a changed file before its tab closes; closes it unless cancelled.</summary>
+    private async Task CloseFileAsync(OpenFile open)
+    {
+        await ActivateAsync(open);
+        string? choice = await Views.Dialogs.ChooseAsync(this, "Close " + open.Name, $"{open.Name} has unsaved changes.", "Save", "Don't save", "Cancel");
+        if (choice is null or "Cancel")
+        {
+            return;
         }
 
-        _savedText = text;
-        _diskBar.IsVisible = false;
-        _dirty = false;
-        UpdateTitle();
-        _factory.SetActiveDockable(_editorDocument);
-        Watch();
-        SetStatus($"Opened {_file}");
+        if (choice == "Save")
+        {
+            await SaveAsync(saveAs: false);
+            if (_dirty)
+            {
+                return; // Save as was cancelled
+            }
+        }
+
+        _closingConfirmed = open;
+        _factory.CloseDockable(open.Tab);
+    }
+
+    /// <summary>Drops a closed tab's file; when it was the one shown, the editor moves to another tab (or a new file).</summary>
+    private async Task ForgetFileAsync(OpenFile closed)
+    {
+        if (_closingConfirmed == closed)
+        {
+            _closingConfirmed = null;
+        }
+
+        if (!_openFiles.Remove(closed) || closed != _active)
+        {
+            return;
+        }
+
+        closed.Host.Content = null;
+        var next = _openFiles.LastOrDefault();
+        if (next is null)
+        {
+            next = AddOpenFile(null, "", "");
+            _factory.AddDockable(_documents, next.Tab);
+        }
+
+        await ActivateAsync(next);
     }
 
     private async Task SaveAsync(bool saveAs)
@@ -482,6 +703,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             await File.WriteAllTextAsync(path, _savedText);
             bool movedNotebook = path != _file;
             _file = path;
+            _active.Path = path;
             if (movedNotebook)
             {
                 await _language.OpenNotebookAsync(NotebookUri(_file), () => _notebook.Text);
@@ -500,13 +722,18 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         await File.WriteAllTextAsync(path, _savedText);
         bool moved = path != _file;
         _file = path;
+        _active.Path = path;
+        _active.SavedText = _savedText;
         _diskBar.IsVisible = false;
         Watch();
         _dirty = false;
         UpdateTitle();
         if (moved)
         {
-            await _language.ReopenAsync(DocumentUri(path));
+            // Save as can turn an untitled script into Markdown or another kind of file.
+            _active.Kind = OpenFile.KindOf(path) == FileKind.Notebook ? FileKind.Text : OpenFile.KindOf(path);
+            ShowEditorFor(_active);
+            await _language.ReopenAsync(_active.Kind == FileKind.Sinew ? DocumentUri(path) : null);
         }
 
         await _language.SavedAsync();
@@ -748,7 +975,24 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         }
 
         _lastRun = DateTime.UtcNow;
+        if (RefusesToRun())
+        {
+            return;
+        }
+
         await RunLineAsync();
+    }
+
+    /// <summary>Text files and Markdown are not run; the status bar says so.</summary>
+    private bool RefusesToRun()
+    {
+        if (_active.Kind is FileKind.Sinew or FileKind.Notebook)
+        {
+            return false;
+        }
+
+        SetStatus($"Only Sinew scripts and notebooks run; {_active.Name} is not one");
+        return true;
     }
 
     private async Task RunFileOnceAsync()
@@ -759,6 +1003,11 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         }
 
         _lastRun = DateTime.UtcNow;
+        if (RefusesToRun())
+        {
+            return;
+        }
+
         if (IsNotebookOpen)
         {
             await RunAllCellsAsync();
@@ -821,19 +1070,13 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             return tool;
         }
 
-        var editorDocument = _editorDocument = new Document
-        {
-            Id = "Editor",
-            Title = "untitled.snw",
-            Content = _editorPanel,
-            CanClose = false,
-        };
+        var editorDocument = _editorDocument = _active.Tab;
         var documents = _documents = new DocumentDock
         {
             Id = "Documents",
             Proportion = 0.62,
             CanCreateDocument = false,
-            VisibleDockables = factory.CreateList<IDockable>(editorDocument),
+            VisibleDockables = factory.CreateList<IDockable>([.. _openFiles.Select(f => f.Tab)]),
             ActiveDockable = editorDocument,
         };
 
@@ -934,10 +1177,14 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             }
         }
 
-        if (!IsPlaced(_editorDocument))
+        foreach (var open in _openFiles.Where(f => !IsPlaced(f.Tab)))
         {
-            _factory.AddDockable(_documents, _editorDocument);
-            _factory.SetActiveDockable(_editorDocument);
+            _factory.AddDockable(_documents, open.Tab);
+        }
+
+        if (!IsPlaced(_editorDocument) || _active.Host.Content is null)
+        {
+            _factory.SetActiveDockable(_active.Tab);
         }
     }
 
