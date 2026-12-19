@@ -19,6 +19,12 @@ internal static class Program
             return Agents.StudioMcpServer.RunBridge(port, token);
         }
 
+        // Swaps a Mac app for the one in a disk image, as an update does; CI checks it with the app it just installed.
+        if (args is ["--apply-update", var dmg, var app] && OperatingSystem.IsMacOS())
+        {
+            return Updates.Installation.ApplyMacUpdate(dmg, app);
+        }
+
         StartOptions options;
         try
         {
