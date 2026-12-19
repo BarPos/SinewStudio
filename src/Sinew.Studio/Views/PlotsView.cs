@@ -57,6 +57,9 @@ internal sealed class PlotsView : DockPanel
     /// <summary>The chart on show, or null before the first one.</summary>
     public Bitmap? Current { get; private set; }
 
+    /// <summary>The PNG of the chart on show, or null before the first one.</summary>
+    public byte[]? CurrentPng => _index >= 0 && _index < _history.Count ? _history[_index] : null;
+
     /// <summary>How many charts the history holds.</summary>
     public int Count => _history.Count;
 

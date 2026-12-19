@@ -36,6 +36,24 @@ internal static class SmokeTest
             Check("window opened", window.IsVisible);
             Check("dock layout", window.Layout.VisibleDockables?.Count > 0);
 
+            // A pane dragged out floats in its own window; closing that window, or Reset layout, brings it back.
+            window.FloatTool("Environment");
+            await Task.Delay(300);
+            bool floated = window.IsToolPlaced("Environment", out bool isFloating) && isFloating && window.FloatingWindows.Count == 1;
+            foreach (var floatingWindow in window.FloatingWindows)
+            {
+                window.CloseFloatingWindow(floatingWindow);
+            }
+
+            await Task.Delay(300);
+            bool back = window.IsToolPlaced("Environment", out isFloating) && !isFloating;
+            window.FloatTool("Plots");
+            await Task.Delay(300);
+            window.ResetLayout();
+            await Task.Delay(500);
+            bool reset = window.FloatingWindows.Count == 0 && window.IsToolPlaced("Plots", out isFloating) && !isFloating && Avalonia.Controls.TopLevel.GetTopLevel(window.PlotsPane) == window;
+            Check("panes float and come back", floated && back && reset, $"floated {floated}, back after closing {back}, reset {reset}");
+
             var registry = new Registry(new SinewRegistryOptions(ThemeName.LightPlus));
             var grammar = registry.LoadGrammar(SinewRegistryOptions.ScopeName);
             var tokens = grammar?.TokenizeLine("total = sum(amount)  # paid only", null, TimeSpan.FromSeconds(5));
@@ -247,6 +265,47 @@ internal static class SmokeTest
             Check("settings window", settingsWindow.IsVisible && settingsWindow.Section == Views.SettingsWindow.Agent && settingsWindow.Command.Length > 0, settingsWindow.Section);
             settingsWindow.Close();
 
+            // The agent's own tools read and change the open file in the editor, saved or not, and see the console.
+            await using (var studioTools = new Agents.StudioMcpServer(window))
+            {
+                await window.NewScriptAsync("price = 2\n", force: true);
+                async Task<System.Text.Json.Nodes.JsonNode?> Call(string tool, System.Text.Json.Nodes.JsonObject arguments)
+                    => (await studioTools.AnswerAsync(new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["jsonrpc"] = "2.0",
+                        ["id"] = 1,
+                        ["method"] = "tools/call",
+                        ["params"] = new System.Text.Json.Nodes.JsonObject { ["name"] = tool, ["arguments"] = arguments },
+                    }))?["result"];
+                string read = (await Call("studio_read_file", []))?["content"]?[0]?["text"]?.GetValue<string>() ?? "";
+                await Call("studio_edit_file", new System.Text.Json.Nodes.JsonObject { ["old_text"] = "price = 2", ["new_text"] = "price = 3" });
+                string state = (await Call("studio_state", []))?["content"]?[0]?["text"]?.GetValue<string>() ?? "";
+                Check("agent tools see the unsaved file and the console", read.Contains("never saved", StringComparison.Ordinal) && window.Editor.Text == "price = 3\n" && state.Contains("> agent_answer = 6 * 7", StringComparison.Ordinal), window.Editor.Text.Trim());
+
+                // AI completion: a suggestion shows after the cursor and Tab puts it in.
+                await window.NewScriptAsync("total = ", force: true);
+                window.Editor.CaretOffset = window.Editor.Document.TextLength;
+                window.InlineCompletion.Show("1 + 1", window.Editor.CaretOffset);
+                if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } ghostShot)
+                {
+                    await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+                    SaveScreenshot(window, Path.ChangeExtension(ghostShot, null) + "-suggestion.png");
+                    var completionSettings = window.OpenSettings(Views.SettingsWindow.Completion);
+                    await Task.Delay(300);
+                    SaveScreenshot(completionSettings, Path.ChangeExtension(ghostShot, null) + "-completion-settings.png");
+                    completionSettings.Close();
+                }
+
+                window.Editor.TextArea.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Tab });
+                Check("AI suggestion accepted with Tab", window.Editor.Text == "total = 1 + 1" && window.InlineCompletion.Suggestion is null, window.Editor.Text);
+            }
+
+            // The Claude API source, against a stand-in server on this computer: the request and the reply go through
+            // the Anthropic SDK as they would to the real API, so a Native AOT build shows whether the SDK works in it.
+            var (claudeSuggestion, claudeRequest) = await ClaudeRoundTripAsync();
+            var sentToClaude = claudeRequest.Length > 0 ? System.Text.Json.Nodes.JsonNode.Parse(claudeRequest) : null;
+            Check("Claude completion request", claudeSuggestion == "sum(b)" && sentToClaude?["model"]?.GetValue<string>() == "claude-opus-5-5" && (sentToClaude["messages"]?[0]?["content"]?.GetValue<string>() ?? "").Contains("<CURSOR>", StringComparison.Ordinal), claudeSuggestion);
+
             // CI keeps a picture of the window from every platform, with a script and its charts on show.
             string demo = Path.Combine(folder, "sales.snw");
             await File.WriteAllTextAsync(demo, $"sales = read csv \"{csv}\"\nshow sales\nshow chart(sales, x: a, y: b) + line()\ntotal = sales | summarize total = sum(b)\n");
@@ -278,7 +337,58 @@ internal static class SmokeTest
         return failures.Count == 0 ? 0 : 1;
     }
 
-    private static void SaveScreenshot(MainWindow window, string path)
+    private static async Task<(string Suggestion, string Request)> ClaudeRoundTripAsync()
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        string request = "";
+        var serving = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            using var stream = client.GetStream();
+            var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
+            int length = 0;
+            while (await reader.ReadLineAsync() is { Length: > 0 } header)
+            {
+                if (header.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                {
+                    length = int.Parse(header[15..].Trim(), System.Globalization.CultureInfo.InvariantCulture);
+                }
+            }
+
+            var buffer = new char[length];
+            int read = 0;
+            while (read < length && await reader.ReadAsync(buffer.AsMemory(read)) is > 0 and var n)
+            {
+                read += n;
+            }
+
+            request = new string(buffer, 0, read);
+            const string answer = """{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"sum(b)"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":3}}""";
+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {System.Text.Encoding.UTF8.GetByteCount(answer)}\r\nConnection: close\r\n\r\n{answer}");
+            await stream.WriteAsync(bytes);
+        });
+
+        try
+        {
+            var provider = new Completion.ClaudeCompletionProvider("test-key", Completion.CompletionSettings.DefaultClaudeModel, $"http://127.0.0.1:{port}");
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            string suggestion = await provider.CompleteAsync(new Completion.CompletionRequest("a.snw", "total = sales | summarize total = ", "", ""), cancel.Token);
+            await serving.WaitAsync(TimeSpan.FromSeconds(5));
+            return (suggestion, request);
+        }
+        catch (Exception ex)
+        {
+            return ("failed: " + ex.GetType().Name + ": " + ex.Message, request);
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    private static void SaveScreenshot(Avalonia.Controls.Window window, string path)
     {
         var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
         using var bitmap = new RenderTargetBitmap(size);

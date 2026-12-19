@@ -30,6 +30,8 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [x] Smoke test drives the pane against a scripted agent built into `sinew-studio` (`--fake-agent`) on every platform
 - [ ] Gate: Claude edits and runs a notebook (checked by hand with a Claude plan)
 - [x] The agent's changes to files on disk (Claude edits files itself) appear in the editor as it makes them; the agent may only touch the project folder, or the open file when no folder is open
+- [x] The agent gets the open file as the person sees it with each message (unsaved changes, or a file never saved), reads and changes it in the editor with `studio_read_file`, `studio_edit_file` and `studio_write_file`, and sees the console, the file's problems, the project and the chart on show with `studio_state`
+- [x] AI completion in the editor (planned for M6, brought forward): a grey suggestion after the cursor, Tab to accept; from the Claude API with the person's key, an OpenAI-compatible server, or the person's Claude plan through the agent, chosen in Settings
 - [x] The agent runs code in Studio's own console session (`studio_run`, `studio_check`, `studio_names`, `studio_table`), through an MCP server inside Studio that agents reach with `sinew-studio --mcp-bridge` on a loopback port with a secret token; its results show in the console, Plots and Environment panes
 
 ## M2 checklist

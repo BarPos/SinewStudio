@@ -48,16 +48,26 @@ internal static class FakeAgent
             }
 
             var parameters = message["params"];
+            bool withoutServers = parameters?["mcpServers"] is JsonArray { Count: 0 };
+            string? sessionId = parameters?["sessionId"]?.GetValue<string>();
             JsonNode result;
             switch (message["method"]?.GetValue<string>())
             {
                 case "initialize":
                     result = new JsonObject { ["protocolVersion"] = 1, ["agentInfo"] = new JsonObject { ["name"] = "fake-agent", ["version"] = "1.0" }, ["authMethods"] = new JsonArray() };
                     break;
+                case "session/new" when withoutServers && mcpServers.Count > 0:
+                    // A second session without tools: Studio's AI completion.
+                    result = new JsonObject { ["sessionId"] = "fake-completion" };
+                    break;
                 case "session/new":
                     mcpServers = parameters?["mcpServers"]?.DeepClone() as JsonArray ?? [];
                     string servers = string.Join(",", mcpServers.Select(s => s?["name"]?.GetValue<string>()));
                     result = new JsonObject { ["sessionId"] = "fake-" + servers };
+                    break;
+                case "session/prompt" when sessionId == "fake-completion":
+                    Update("fake-completion", Chunk("```sinew\nsum(b)\n```"));
+                    result = new JsonObject { ["stopReason"] = "end_turn" };
                     break;
                 case "session/prompt":
                 {

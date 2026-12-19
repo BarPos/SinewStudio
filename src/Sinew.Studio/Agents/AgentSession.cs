@@ -45,6 +45,10 @@ internal sealed class AgentSession : IAsyncDisposable
     private readonly Process? _process;
     private readonly IAgentHost _host;
     private string? _sessionId;
+    private string? _folder;
+    private string? _completionSessionId;
+    private StringBuilder? _completionText;
+    private readonly SemaphoreSlim _completionGate = new(1, 1);
 
     private AgentSession(Stream fromAgent, Stream toAgent, Process? process, IAgentHost host)
     {
@@ -68,6 +72,9 @@ internal sealed class AgentSession : IAsyncDisposable
 
     /// <summary>Raised when Studio turned down a request to use a file outside the project, with the file's path.</summary>
     public event Action<string>? Refused;
+
+    /// <summary>Whether the agent takes a file's text inside a prompt (ACP embedded context).</summary>
+    public bool SupportsEmbeddedContext { get; private set; }
 
     /// <summary>The agent's name and version, from its answer to initialize.</summary>
     public string AgentName { get; private set; } = "agent";
@@ -127,6 +134,7 @@ internal sealed class AgentSession : IAsyncDisposable
             throw new InvalidOperationException($"the agent speaks version {version} of the Agent Client Protocol; Studio speaks {ProtocolVersion}");
         }
 
+        SupportsEmbeddedContext = initialized?["agentCapabilities"]?["promptCapabilities"]?["embeddedContext"]?.GetValue<bool>() ?? false;
         if (initialized?["agentInfo"] is { } info)
         {
             AgentName = $"{info["title"]?.GetValue<string>() ?? info["name"]?.GetValue<string>() ?? "agent"} {info["version"]?.GetValue<string>()}".Trim();
@@ -155,6 +163,7 @@ internal sealed class AgentSession : IAsyncDisposable
         }
 
         _sessionId = created?["sessionId"]?.GetValue<string>() ?? throw new InvalidOperationException("the agent did not open a session");
+        _folder = folder;
     }
 
     /// <summary>What to tell the person when the agent needs a sign-in Studio cannot do for it.</summary>
@@ -179,9 +188,39 @@ internal sealed class AgentSession : IAsyncDisposable
     }
 
     /// <summary>Sends a prompt and returns when the agent has finished its turn, with its stop reason.</summary>
-    public async Task<string> PromptAsync(string text, IReadOnlyList<string>? files = null, CancellationToken cancellationToken = default)
+    public Task<string> PromptAsync(string text, IReadOnlyList<string>? files = null, CancellationToken cancellationToken = default)
+        => PromptAsync(text, files, null, cancellationToken);
+
+    /// <summary>
+    /// Sends a prompt. With <paramref name="open"/>, the agent also gets the file open in the editor as the person
+    /// sees it (unsaved changes included, and also when it was never saved) and is told to change it through Studio.
+    /// </summary>
+    public async Task<string> PromptAsync(string text, IReadOnlyList<string>? files, StudioEditorState? open, CancellationToken cancellationToken = default)
     {
         var prompt = new JsonArray((JsonNode)new JsonObject { ["type"] = "text", ["text"] = text });
+        if (open is not null)
+        {
+            string where = open.Path is null ? "It has never been saved, so it is not on disk." : open.HasUnsavedChanges ? $"It is {open.Path}, with unsaved changes, so the disk copy is out of date." : $"It is {open.Path}.";
+            prompt.Add((JsonNode)new JsonObject
+            {
+                ["type"] = "text",
+                ["text"] = $"(Sinew Studio: the user has {open.Name} open in the editor, cursor at line {open.CaretLine}. {where} Its current text is attached. To change it, use the sinew-studio tools studio_edit_file or studio_write_file, which edit it in the editor; read it again with studio_read_file. studio_state shows the console, problems and the chart on show.)",
+            });
+            if (SupportsEmbeddedContext)
+            {
+                prompt.Add((JsonNode)new JsonObject
+                {
+                    ["type"] = "resource",
+                    ["resource"] = new JsonObject
+                    {
+                        ["uri"] = open.Path is null ? "untitled:" + open.Name : new Uri(open.Path).AbsoluteUri,
+                        ["mimeType"] = open.IsNotebook ? "text/markdown" : "text/plain",
+                        ["text"] = open.Text,
+                    },
+                });
+            }
+        }
+
         foreach (string file in files ?? [])
         {
             prompt.Add((JsonNode)new JsonObject
@@ -196,6 +235,43 @@ internal sealed class AgentSession : IAsyncDisposable
         return result?["stopReason"]?.GetValue<string>() ?? "end_turn";
     }
 
+    /// <summary>
+    /// Asks the agent for a code completion in a session of its own, apart from the chat, and returns its reply text.
+    /// One completion runs at a time; a cancelled one is stopped in the agent too.
+    /// </summary>
+    public async Task<string> CompleteAsync(string prompt, CancellationToken cancellationToken)
+    {
+        await _completionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_completionSessionId is null)
+            {
+                var created = await _connection.RequestAsync("session/new", new JsonObject { ["cwd"] = _folder ?? Environment.CurrentDirectory, ["mcpServers"] = new JsonArray() }, cancellationToken).ConfigureAwait(false);
+                _completionSessionId = created?["sessionId"]?.GetValue<string>() ?? throw new InvalidOperationException("the agent did not open a session");
+            }
+
+            var text = new StringBuilder();
+            _completionText = text;
+            string id = _completionSessionId;
+            using var cancel = cancellationToken.Register(() => _ = _connection.NotifyAsync("session/cancel", new JsonObject { ["sessionId"] = id }));
+            await _connection.RequestAsync("session/prompt", new JsonObject
+            {
+                ["sessionId"] = id,
+                ["prompt"] = new JsonArray((JsonNode)new JsonObject { ["type"] = "text", ["text"] = prompt }),
+            }, CancellationToken.None).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (text)
+            {
+                return text.ToString();
+            }
+        }
+        finally
+        {
+            _completionText = null;
+            _completionGate.Release();
+        }
+    }
+
     /// <summary>Asks the agent to stop its current turn; the prompt then ends with the reason "cancelled".</summary>
     public Task CancelAsync() => _connection.NotifyAsync("session/cancel", new JsonObject { ["sessionId"] = _sessionId });
 
@@ -203,6 +279,20 @@ internal sealed class AgentSession : IAsyncDisposable
     {
         if (method != "session/update" || parameters?["update"] is not JsonObject update)
         {
+            return;
+        }
+
+        if (_completionSessionId is not null && parameters["sessionId"]?.GetValue<string>() == _completionSessionId)
+        {
+            // The completion session's reply is collected, not shown in the chat.
+            if (update["sessionUpdate"]?.GetValue<string>() == "agent_message_chunk" && update["content"]?["text"]?.GetValue<string>() is { } chunk && _completionText is { } collected)
+            {
+                lock (collected)
+                {
+                    collected.Append(chunk);
+                }
+            }
+
             return;
         }
 
@@ -251,10 +341,17 @@ internal sealed class AgentSession : IAsyncDisposable
         return text.Length == 0 ? null : text.ToString().TrimEnd('\n');
     }
 
+    private bool IsCompletionSession(JsonNode? parameters)
+        => _completionSessionId is not null && parameters?["sessionId"]?.GetValue<string>() == _completionSessionId;
+
     private async Task<JsonNode?> HandleRequestAsync(string method, JsonNode? parameters)
     {
         switch (method)
         {
+            case "session/request_permission" when IsCompletionSession(parameters):
+                // A completion needs no tools; anything it asks for is turned down.
+                return new JsonObject { ["outcome"] = new JsonObject { ["outcome"] = "cancelled" } };
+
             case "session/request_permission":
             {
                 var call = parameters?["toolCall"];

@@ -165,6 +165,23 @@ internal sealed class NotebookView : DockPanel
     /// <summary>Errors and warnings in the notebook's code cells, as the last check found them.</summary>
     public IReadOnlyList<EditorDiagnostic> Problems => CodeCells.SelectMany(c => c.Problems).ToList();
 
+    /// <summary>The problems with their places in the notebook file (lines and columns from 1).</summary>
+    public IReadOnlyList<(int Line, int Column, bool IsError, string Message)> ProblemsInFile()
+    {
+        var cells = Cells;
+        NotebookText.Write(NotebookTitle, cells.Select(c => c.ToCellText()), out var lines);
+        var found = new List<(int, int, bool, string)>();
+        for (int i = 0; i < cells.Count && i < lines.Count; i++)
+        {
+            foreach (var (line, column, problem) in cells[i].ProblemLocations())
+            {
+                found.Add((lines[i].First + line - lines[i].Skipped + 1, column + 1, problem.IsError, problem.Message));
+            }
+        }
+
+        return found;
+    }
+
     /// <summary>Raised when the problems under the cells change.</summary>
     public event Action? ProblemsChanged;
 
@@ -341,6 +358,21 @@ internal sealed class CellView : Border, IDisposable
 
     /// <summary>The errors and warnings in this cell's code.</summary>
     public IReadOnlyList<EditorDiagnostic> Problems => _problems.Diagnostics;
+
+    /// <summary>Each problem with its line and column in the cell, from 0.</summary>
+    internal IEnumerable<(int Line, int Column, EditorDiagnostic Problem)> ProblemLocations()
+    {
+        if (_code is null)
+        {
+            yield break;
+        }
+
+        foreach (var problem in _problems.Diagnostics)
+        {
+            var location = _code.Document.GetLocation(Math.Min(problem.Start, _code.Document.TextLength));
+            yield return (location.Line - 1, location.Column - 1, problem);
+        }
+    }
 
     /// <summary>Underlines the problems in the cell's code (lines and columns from 0) and lists them under it.</summary>
     internal void ShowProblems(IReadOnlyList<(int Line, int Character, int EndLine, int EndCharacter, bool IsError, string Message)> problems)

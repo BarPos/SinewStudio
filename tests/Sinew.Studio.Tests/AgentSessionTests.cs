@@ -94,6 +94,21 @@ public sealed class AgentSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task Completions_come_from_a_session_apart_from_the_chat()
+    {
+        var host = new Host(null, null);
+        await using var session = await AgentSession.StartAsync(FakeAgentCommand, _folder, [new AgentMcpServer("sinew", "/bin/sinew", ["mcp"])], host, TestContext.Current.CancellationToken);
+        var chat = new System.Text.StringBuilder();
+        session.TextReceived += (part, _) => { lock (chat) { chat.Append(part); } };
+        var provider = new Sinew.Studio.Completion.AgentCompletionProvider(() => Task.FromResult<AgentSession?>(session));
+
+        string suggestion = await provider.CompleteAsync(new("a.snw", "total = sales | summarize total = ", "", ""), TestContext.Current.CancellationToken);
+
+        Assert.Equal("sum(b)", suggestion);
+        Assert.Equal("", chat.ToString()); // nothing of it shows in the chat
+    }
+
+    [Fact]
     public async Task A_command_that_does_not_exist_fails_to_start()
     {
         await Assert.ThrowsAnyAsync<Exception>(() => AgentSession.StartAsync("no-such-agent-command-xyz", _folder, [], new Host(null, null), TestContext.Current.CancellationToken));
