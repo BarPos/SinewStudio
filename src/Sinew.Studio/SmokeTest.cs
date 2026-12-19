@@ -291,6 +291,47 @@ internal static class SmokeTest
 
             Check("Ctrl+Enter runs the line", window.ConsolePane.Transcript[beforeKey..].Contains("> a = 2", StringComparison.Ordinal), window.ConsolePane.Transcript[beforeKey..].Trim());
 
+            // The project's tasks (sinew.toml) and its tests, run by the sinew next to Studio.
+            await File.WriteAllTextAsync(Path.Combine(folder, "sinew.toml"), "[project]\nname = \"smoke\"\nentry = \"greet.snw\"\n\n[tasks]\nhello = \"run greet.snw\"\n");
+            await File.WriteAllTextAsync(Path.Combine(folder, "greet.snw"), "print(\"hello from a task\")\n");
+            string tests = Path.Combine(folder, "tests");
+            Directory.CreateDirectory(tests);
+            await File.WriteAllTextAsync(Path.Combine(tests, "adds.snw"), "print(1 + 1)\n");
+            await File.WriteAllTextAsync(Path.Combine(tests, "adds.out"), "2\n");
+            await File.WriteAllTextAsync(Path.Combine(tests, "wrong.snw"), "print(2 + 2)\n");
+            await File.WriteAllTextAsync(Path.Combine(tests, "wrong.out"), "5\n");
+            window.OpenFolder(folder);
+            Check("tasks pane lists the project's tasks", window.TasksPane.Project is { Name: "smoke", Entry: "greet.snw", Tasks: [{ Name: "hello" }] }, window.TasksPane.Project?.Name ?? "no project");
+            Check("tests pane lists the tests", window.TestsPane.Tests.Count == 2, string.Join(", ", window.TestsPane.Tests.Select(Path.GetFileName)));
+            if (Lsp.SinewLocator.Find() is null)
+            {
+                Console.WriteLine("info  tasks and tests: sinew was not found next to Studio or on the PATH");
+            }
+            else
+            {
+                int taskCode = await window.TasksPane.RunTaskAsync("hello");
+                Check("a task runs", taskCode == 0 && window.TasksPane.Output.Contains("hello from a task", StringComparison.Ordinal), window.TasksPane.Output.Replace('\n', ' '));
+                int testCode = await window.TestsPane.RunAsync();
+                var results = window.TestsPane.Results;
+                bool outcomes = results.TryGetValue(Path.Combine(tests, "adds.snw"), out var adds) && adds.Outcome == Projects.TestOutcome.Passed
+                    && results.TryGetValue(Path.Combine(tests, "wrong.snw"), out var wrong) && wrong.Outcome == Projects.TestOutcome.Failed && wrong.Details.Length > 0;
+                Check("test explorer runs the tests", testCode == 1 && outcomes, window.TestsPane.Summary);
+                await window.TestsPane.RunAsync(Path.Combine(tests, "wrong.snw"), update: true);
+                testCode = await window.TestsPane.RunAsync(Path.Combine(tests, "wrong.snw"));
+                Check("test explorer updates a golden file", testCode == 0 && File.ReadAllText(Path.Combine(tests, "wrong.out")).Trim() == "4", window.TestsPane.Summary);
+                if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } testsShot)
+                {
+                    await window.TestsPane.RunAsync();
+                    window.ShowTool("Tests");
+                    await Task.Delay(300);
+                    SaveScreenshot(window, Path.ChangeExtension(testsShot, null) + "-tests.png");
+                    window.ShowTool("Tasks");
+                    await Task.Delay(300);
+                    SaveScreenshot(window, Path.ChangeExtension(testsShot, null) + "-tasks.png");
+                    window.ShowTool("Project");
+                }
+            }
+
             // The file chooser (Ctrl+P) and the command palette (Ctrl+Shift+P).
             window.ShowFileChooser();
             window.Palette.Type("live");
