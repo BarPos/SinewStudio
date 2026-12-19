@@ -2,7 +2,9 @@ name: Release
 
 # Started by hand only. Computes the version year.month.day.buildnumber.shortgithash, publishes Studio with Native
 # AOT on the six platforms (each with the sinew program of SinewRelease bundled), runs the smoke test on each, and
-# creates the GitHub release with one zip per platform and SHA256SUMS. Builds are not code-signed.
+# creates the GitHub release with one zip per platform, a disk image per Mac (.dmg), an MSI per Windows
+# architecture, and SHA256SUMS. Each installer is installed and smoke-tested before the release is made.
+# Builds are not code-signed.
 
 on:
   workflow_dispatch:
@@ -119,6 +121,24 @@ jobs:
           test "${PIPESTATUS[0]}" = "0"
           grep -q '^smoke test passed' smoke.txt
 
+      - name: Disk image (macOS)
+        if: runner.os == 'macOS'
+        run: packaging/macos/make-dmg.sh publish "${{ needs.version.outputs.numeric }}" "sinew-studio-$FULL_VERSION-${{ matrix.rid }}.dmg"
+
+      - name: Install from the disk image and test (macOS)
+        if: runner.os == 'macOS'
+        run: packaging/macos/test-dmg.sh "sinew-studio-$FULL_VERSION-${{ matrix.rid }}.dmg" "${{ needs.version.outputs.numeric }}"
+
+      - name: MSI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: packaging/windows/make-msi.ps1 -Publish publish -Version "${{ needs.version.outputs.numeric }}" -Arch ('${{ matrix.rid }}'.Split('-')[1]) -Out "sinew-studio-$($env:FULL_VERSION)-${{ matrix.rid }}.msi"
+
+      - name: Install from the MSI and test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: packaging/windows/test-msi.ps1 -Msi "sinew-studio-$($env:FULL_VERSION)-${{ matrix.rid }}.msi" -Version "${{ needs.version.outputs.numeric }}"
+
       - name: Zip
         shell: bash
         run: |
@@ -138,7 +158,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.rid }}
-          path: sinew-studio-*.zip
+          path: |
+            sinew-studio-*.zip
+            sinew-studio-*.dmg
+            sinew-studio-*.msi
           if-no-files-found: error
 
   release:
@@ -152,6 +175,9 @@ jobs:
       GH_REPO: ${{ github.repository }}
       FULL_VERSION: ${{ needs.version.outputs.full }}
     steps:
+      # For the install notes in packaging/release-notes.md.
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
           pattern: binary-*
@@ -160,14 +186,18 @@ jobs:
 
       - name: Checksums
         working-directory: dist
-        run: sha256sum *.zip > SHA256SUMS && cat SHA256SUMS
+        run: |
+          sha256sum *.zip *.dmg *.msi > SHA256SUMS && cat SHA256SUMS
+          # One disk image per Mac and one MSI per Windows architecture, or the release is incomplete.
+          test "$(ls *.dmg | wc -l)" = 2 && test "$(ls *.msi | wc -l)" = 2
 
       - name: Create release
         run: >
           gh release create "v$FULL_VERSION"
-          dist/*.zip dist/SHA256SUMS
+          dist/*.zip dist/*.dmg dist/*.msi dist/SHA256SUMS
           --title "Sinew Studio $FULL_VERSION"
           --target "$GITHUB_SHA"
+          --notes-file packaging/release-notes.md
           --generate-notes
           --notes-start-tag ""
           ${{ inputs.draft && '--draft' || '' }}

@@ -6,9 +6,9 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 | --- | --- | --- | --- |
 | M0 Spike (about 2 weeks) | Avalonia 12, AvaloniaEdit with the Sinew grammar, Dock and the web view in one window; Native AOT build and smoke test on all six platforms in CI | The window opens and the smoke test passes on all six platforms | Gate passed ([#1](https://github.com/BarPos/SinewStudio/pull/1)); one hand check left |
 | M1 Editor and console (4 to 6 weeks) | Errors, completion, hover and formatting from `sinew lsp`; run line or file; a richer console; Plots pane with history; cancelling a run | Run a line and see a chart in under a second | Done ([#3](https://github.com/BarPos/SinewStudio/pull/3), [#5](https://github.com/BarPos/SinewStudio/pull/5)) |
-| M2 Data, reports and notebooks (about 5 weeks) | Environment pane, data grid over Arrow tables, Reports pane, Explain and Why, question dialogs, `.snwnb` notebooks | Preview build for testers | In progress |
-| M3 AI agents (about 3 weeks) | Agent panel over the Agent Client Protocol (Claude, Codex, Gemini and others, signed in with the user's own account); a Sinew MCP server, also as `sinew mcp` | Claude edits and runs a notebook | In progress |
-| M4 Projects and release (about 4 weeks) | Project tree, tasks, test explorer, settings and keymaps, offline help; installers, auto-updater, release workflow | v1.0 on the GitHub release | Started: Files pane and Open folder |
+| M2 Data, reports and notebooks (about 5 weeks) | Environment pane, data grid over Arrow tables, Reports pane, Explain and Why, question dialogs, `.snwnb` notebooks | Preview build for testers | Done (pre-releases from [v2026.12.16.1](https://github.com/BarPos/SinewStudio/releases/tag/v2026.12.16.1.ae634b3) on) |
+| M3 AI agents (about 3 weeks) | Agent panel over the Agent Client Protocol (Claude, Codex, Gemini and others, signed in with the user's own account); a Sinew MCP server, also as `sinew mcp` | Claude edits and runs a notebook | Built; gate waits for a hand check with a Claude plan |
+| M4 Projects and release (about 4 weeks) | Project tree, tasks, test explorer, settings and keymaps, offline help; installers, auto-updater, release workflow | v1.0 on the GitHub release | In progress |
 | M5 Version 1.1 (4 to 6 weeks) | Packages, secrets in the OS keychain, Live pane, snapshots and replay, SQL browser, Git, rename and find references | v1.1 | Not started |
 | M6 Version 2 (6 weeks or more) | Debugger over the Debug Adapter Protocol; inline AI completions | v2.0 | Not started |
 
@@ -20,6 +20,18 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - Every build carries the `sinew` program of the same release next to `sinew-studio` (from M1 on). `SinewRelease` in `Directory.Build.props` sets both it and the engine package.
 - On Linux, reports show in the pane through WPE WebKit when it is installed. WebKitGTK cannot be embedded, so without WPE reports open in their own window.
 - Studio holds no AI model key. Agents sign in by themselves, so their use counts against the user's own plan.
+
+## M4 checklist
+
+- [x] Files pane and Open folder; Settings window
+- [x] Installers: a disk image per Mac (`Sinew Studio.app`, macOS 14 or later) and an MSI per Windows architecture (Program Files, Start menu, `.snw` and `.snwnb` file types, upgrades in place), in every release; CI installs from each, runs the smoke test from the installed app and uninstalls the MSI
+- [x] App icon on every platform; started from Finder or the Start menu, Studio works in the home folder and (on macOS) finds `npx` on the login shell's `PATH`
+- [ ] Auto-updater: a popup when a new version is out, with Update, Ignore (skip that version) and Disable automatic checks
+- [ ] Project tree and tasks from `sinew.toml`
+- [ ] Test explorer for `sinew test`
+- [ ] Keymaps
+- [ ] Offline help
+- [ ] Gate: v1.0 on the GitHub release
 
 ## M3 checklist
 

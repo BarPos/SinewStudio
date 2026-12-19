@@ -4,7 +4,11 @@ Sinew Studio is a desktop IDE for [Sinew](https://github.com/BarPos/Sinew), the 
 
 It runs on the six platforms Sinew ships for: Windows x64 and Arm64, macOS on Apple silicon and Intel, and Linux x64 and Arm64. Each is one native program built with .NET 10 Native AOT.
 
-> **Status:** early. M0, the spike that proves the UI stack on every platform, is done; M1, the editor and console, is done; M2, data, reports and notebooks, and M3, AI agents, are under way. See [ROADMAP.md](ROADMAP.md) for what comes next.
+> **Status:** before v1.0. M0 (the spike), M1 (editor and console) and M2 (data, reports and notebooks) are done, M3 (AI agents) is built, and M4 (projects and the v1.0 release) is under way. See [ROADMAP.md](ROADMAP.md) for what comes next.
+
+## Install
+
+Download Studio from the [releases](https://github.com/BarPos/SinewStudio/releases): an MSI for Windows (x64 or Arm64), a disk image for macOS 14 or later (Apple silicon or Intel), or a zip for any of the six platforms. Each carries the matching `sinew`. Studio is not code-signed yet, so Windows SmartScreen and macOS ask once before the first start; [packaging/release-notes.md](packaging/release-notes.md) says what to choose.
 
 ## What works now
 
@@ -54,6 +58,12 @@ The Reports pane uses WPE WebKit when it is installed. With only WebKitGTK (for 
 ## Smoke test
 
 `sinew-studio --smoke-test` opens the window, checks the dock layout, the grammar, the engine and the chart renderer, the language server (errors as you type, format on save) when `sinew` is bundled, reports whether the web view started, prints one line per check and exits with 0 when they pass. CI runs it on all six platforms with the Native AOT build. With `SINEW_STUDIO_SCREENSHOT=path.png` set, it also saves a picture of the window.
+
+## Installers
+
+`packaging/` holds the app icon and the installers. `packaging/macos/make-dmg.sh` makes `Sinew Studio.app` from a publish folder (signed ad hoc) and puts it in a disk image; `packaging/windows/make-msi.ps1` builds a per-machine MSI with the [WiX Toolset](https://wixtoolset.org) (a dotnet tool, installed by the script): Program Files, a Start menu shortcut, `.snw` and `.snwnb` opening in Studio, and upgrades in place. CI builds both on every pull request, installs Studio from them as a person would (`test-dmg.sh`, `test-msi.ps1`), runs the smoke test from the installed app, starts the Mac app once more through Launch Services as Finder does, and uninstalls the MSI again. The release does the same before it publishes.
+
+Started from Finder or the Start menu, Studio moves from `/` or its own folder to your home folder, and on macOS it takes the folders your login shell adds to `PATH`, so it finds `npx` (for the Claude agent) as a terminal would.
 
 ## How it is built
 

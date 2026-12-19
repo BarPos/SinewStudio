@@ -84,6 +84,16 @@ internal sealed class AgentSession : IAsyncDisposable
     /// <summary>Starts <paramref name="command"/> (such as <c>npx -y @agentclientprotocol/claude-agent-acp</c>) and opens a session in <paramref name="folder"/>.</summary>
     public static async Task<AgentSession> StartAsync(string command, string folder, IReadOnlyList<AgentMcpServer> mcpServers, IAgentHost host, CancellationToken cancellationToken = default)
     {
+        // Started from Finder, Studio first learns the shell's PATH, where npx usually is.
+        try
+        {
+            await StartupEnvironment.ShellPath.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // Start with the PATH there is.
+        }
+
         var start = StartInfo(command, folder);
         var process = Process.Start(start) ?? throw new InvalidOperationException($"could not start {command}");
         var session = new AgentSession(process.StandardOutput.BaseStream, process.StandardInput.BaseStream, process, host);

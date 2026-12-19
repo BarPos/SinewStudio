@@ -35,6 +35,10 @@ internal static class SmokeTest
             Console.WriteLine($"Sinew Studio {StudioInfo.Version}, Sinew engine {StudioInfo.EngineVersion}, {System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}");
             Check("window opened", window.IsVisible);
             Check("dock layout", window.Layout.VisibleDockables?.Count > 0);
+            // Started from Finder, Studio takes the login shell's PATH (for npx); elsewhere this finishes at once.
+            await StartupEnvironment.ShellPath.WaitAsync(TimeSpan.FromSeconds(20));
+            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
+            Check("startup environment", path.Length > 0 && Directory.Exists(Environment.CurrentDirectory), $"{path.Split(Path.PathSeparator).Length} PATH folders, in {Environment.CurrentDirectory}");
 
             // A pane dragged out floats in its own window; closing that window, or Reset layout, brings it back.
             window.FloatTool("Environment");

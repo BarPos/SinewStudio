@@ -4,6 +4,7 @@
         xmlns:palette="using:Sinew.Studio.Palette"
         x:Class="Sinew.Studio.MainWindow"
         Title="Sinew Studio"
+        Icon="/Assets/icon.png"
         Width="1360"
         Height="840"
         MinWidth="720"

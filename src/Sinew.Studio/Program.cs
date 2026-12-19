@@ -43,6 +43,8 @@ internal static class Program
             return 0;
         }
 
+        StartupEnvironment.Prepare();
+
         App.Options = options;
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
