@@ -8,6 +8,7 @@ using Avalonia.Media.Imaging;
 using AvaloniaEdit;
 using AvaloniaEdit.TextMate;
 using Sinew.Studio.Editor;
+using Sinew.Studio.Lsp;
 using Sinew.Studio.Notebooks;
 using Sinew.Studio.Session;
 using TextMateSharp.Grammars;
@@ -161,6 +162,54 @@ internal sealed class NotebookView : DockPanel
         }
     }
 
+    /// <summary>Errors and warnings in the notebook's code cells, as the last check found them.</summary>
+    public IReadOnlyList<EditorDiagnostic> Problems => CodeCells.SelectMany(c => c.Problems).ToList();
+
+    /// <summary>Raised when the problems under the cells change.</summary>
+    public event Action? ProblemsChanged;
+
+    /// <summary>
+    /// Shows the language server's problems, which are in the notebook file's lines, under the code cells they
+    /// belong to.
+    /// </summary>
+    public void ShowProblems(IReadOnlyList<LspDiagnostic> diagnostics)
+    {
+        var cells = Cells;
+        NotebookText.Write(NotebookTitle, cells.Select(c => c.ToCellText()), out var lines);
+        for (int i = 0; i < cells.Count; i++)
+        {
+            if (!cells[i].IsCode || i >= lines.Count)
+            {
+                continue;
+            }
+
+            var at = lines[i];
+            var mine = new List<(int Line, int Character, int EndLine, int EndCharacter, bool IsError, string Message)>();
+            foreach (var d in diagnostics)
+            {
+                int line = at.CellLine(d.Range.Start.Line);
+                if (line < 0)
+                {
+                    continue;
+                }
+
+                int endLine = at.CellLine(d.Range.End.Line);
+                int endCharacter = d.Range.End.Character;
+                if (endLine < 0)
+                {
+                    endLine = line;
+                    endCharacter = int.MaxValue;
+                }
+
+                mine.Add((line, d.Range.Start.Character, endLine, endCharacter, d.Severity == LspSeverity.Error, d.Message));
+            }
+
+            cells[i].ShowProblems(mine);
+        }
+
+        ProblemsChanged?.Invoke();
+    }
+
     internal void OnChanged()
     {
         if (!_loading)
@@ -189,6 +238,8 @@ internal sealed class CellView : Border, IDisposable
     private readonly TextBox _name;
     private readonly StackPanel _output = new() { Spacing = 4 };
     private readonly TextBlock _counter;
+    private readonly DiagnosticRenderer _problems = new();
+    private readonly StackPanel _problemList = new() { Spacing = 2, IsVisible = false };
 
     public CellView(NotebookView owner, NotebookCellText cell)
     {
@@ -235,6 +286,9 @@ internal sealed class CellView : Border, IDisposable
             _theme = EditorTheme.Track(_code, _textMate, "StudioRaisedBrush");
             _code.Document.TextChanged += (_, _) => _owner.OnChanged();
             _code.AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
+            _code.TextArea.TextView.BackgroundRenderers.Add(_problems);
+            _code.TextArea.TextView.PointerHover += OnPointerHover;
+            _code.TextArea.TextView.PointerHoverStopped += (_, _) => ToolTip.SetIsOpen(_code, false);
             body = _code;
         }
         else
@@ -254,6 +308,7 @@ internal sealed class CellView : Border, IDisposable
         var panel = new StackPanel { Spacing = 4 };
         panel.Children.Add(header);
         panel.Children.Add(body);
+        panel.Children.Add(_problemList);
         panel.Children.Add(_output);
         Child = panel;
     }
@@ -281,6 +336,64 @@ internal sealed class CellView : Border, IDisposable
         else if (_markdown is not null)
         {
             _markdown.Text = text;
+        }
+    }
+
+    /// <summary>The errors and warnings in this cell's code.</summary>
+    public IReadOnlyList<EditorDiagnostic> Problems => _problems.Diagnostics;
+
+    /// <summary>Underlines the problems in the cell's code (lines and columns from 0) and lists them under it.</summary>
+    internal void ShowProblems(IReadOnlyList<(int Line, int Character, int EndLine, int EndCharacter, bool IsError, string Message)> problems)
+    {
+        if (_code is null)
+        {
+            return;
+        }
+
+        var document = _code.Document;
+        int OffsetOf(int line, int character)
+        {
+            var docLine = document.GetLineByNumber(Math.Clamp(line + 1, 1, document.LineCount));
+            return docLine.Offset + Math.Clamp(character, 0, docLine.Length);
+        }
+
+        _problems.Diagnostics = problems
+            .Select(p =>
+            {
+                int start = OffsetOf(p.Line, p.Character);
+                int end = OffsetOf(p.EndLine, p.EndCharacter);
+                return new EditorDiagnostic(start, Math.Max(end - start, 1), p.IsError, p.Message);
+            })
+            .ToList();
+        _code.TextArea.TextView.InvalidateLayer(_problems.Layer);
+        _problemList.Children.Clear();
+        foreach (var p in problems)
+        {
+            _problemList.Children.Add(OutputText($"{(p.IsError ? "error" : "warning")}, line {p.Line + 1}: {p.Message}", p.IsError ? "error-text" : "muted"));
+        }
+
+        _problemList.IsVisible = problems.Count > 0;
+    }
+
+    private void OnPointerHover(object? sender, PointerEventArgs e)
+    {
+        if (_code is null)
+        {
+            return;
+        }
+
+        var view = _code.TextArea.TextView;
+        var position = view.GetPositionFloor(e.GetPosition(view) + view.ScrollOffset);
+        if (position is null)
+        {
+            return;
+        }
+
+        int offset = _code.Document.GetOffset(position.Value.Location);
+        if (_problems.At(offset) is { } problem)
+        {
+            ToolTip.SetTip(_code, problem.Message);
+            ToolTip.SetIsOpen(_code, true);
         }
     }
 
