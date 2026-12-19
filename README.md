@@ -17,6 +17,7 @@ Download Studio from the [releases](https://github.com/BarPos/SinewStudio/releas
 - **Ctrl+N** starts a new file, **Ctrl+O** opens a `.snw` file, **Ctrl+S** saves it (formatted), **Ctrl+Shift+S** saves it under another name.
 - **Folder** (**Ctrl+Shift+O**) opens a folder as the project. The Files pane lists it; a double click opens a script or notebook. When a file changes on disk, the editor shows the change at once (Ctrl+Z undoes it); with unsaved changes it asks first.
 - **Ctrl+P** (**Cmd+P**) jumps to any file in the project by typing part of its name; **Ctrl+Shift+P** opens the command palette with every command and its shortcut. On macOS the same commands are in the menu bar.
+- Settings, Keyboard, picks a keymap (Studio's own, RStudio's or VS Code's) and gives any command your own key: click its key and press the new one. With the RStudio keymap, for example, **Ctrl+Shift+M** inserts a pipe, **Ctrl+Shift+C** comments lines out, **Ctrl+L** clears the console and **Ctrl+1** / **Ctrl+2** move between the editor and the console.
 - **Settings** (**Ctrl+,**) chooses the theme (Light, Paper, Dark, Midnight, Plum, Ember, High contrast, or following the system), the AI agent and AI completion.
 - A console session that keeps its bindings between runs, like the Sinew REPL.
 - **Ctrl+Enter** (**Cmd+Enter** on macOS) runs the line or the selection; **Ctrl+Shift+Enter** runs the whole file.

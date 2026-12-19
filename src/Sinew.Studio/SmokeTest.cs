@@ -301,6 +301,46 @@ internal static class SmokeTest
             Check("command palette", window.Palette.IsCommandMode && window.Palette.Items.FirstOrDefault()?.Title == "Theme: Light", string.Join(", ", window.Palette.Items.Select(i => i.Title)));
             window.Palette.Close();
 
+            // Keyboard: a key set in Settings runs its command at once, and the RStudio keymap changes keys without
+            // undoing the person's own. The settings are put back afterwards.
+            string? savedKeymap = StudioSettings.Load("keymap"), savedKeys = StudioSettings.Load("keys");
+            try
+            {
+                Keymaps.Keymap.SavePreset(Keymaps.Keymap.Studio);
+                Keymaps.Keymap.SaveOwn(new Dictionary<string, string>());
+                window.ReloadKeys();
+                var keyboard = window.OpenSettings(Views.SettingsWindow.Keyboard);
+                Check("keyboard settings list the commands", keyboard.Section == Views.SettingsWindow.Keyboard && keyboard.KeyBoxes.ContainsKey("Edit: Insert a pipe ( | )"), $"{keyboard.KeyBoxes.Count} commands");
+                keyboard.SetKey("Edit: Insert a pipe ( | )", "Ctrl+Shift+K");
+                string before = window.Editor.Text;
+                window.Editor.Focus();
+                window.Editor.CaretOffset = 1;
+                window.Editor.TextArea.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.K, KeyModifiers = key | Avalonia.Input.KeyModifiers.Shift });
+                await Task.Delay(100);
+                string after = window.Editor.Text;
+                Check("a key set in Settings runs its command", after == before.Insert(1, " | "), after.Split('\n')[0]);
+                window.Editor.Document.UndoStack.Undo();
+                Keymaps.Keymap.SavePreset(Keymaps.Keymap.RStudio);
+                window.ReloadKeys();
+                string? Key(string label) => window.Commands.FirstOrDefault(c => c.Label == label)?.Shortcut?.Text;
+                Check("RStudio keymap", Key("Edit: Format the file") == "Ctrl+Shift+A" && Key("Console: Clear the console") == "Ctrl+L" && Key("Edit: Insert a pipe ( | )") == "Ctrl+Shift+K",
+                    $"format {Key("Edit: Format the file")}, clear {Key("Console: Clear the console")}, pipe {Key("Edit: Insert a pipe ( | )")}");
+                if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } keyboardShot)
+                {
+                    keyboard.ShowSection(Views.SettingsWindow.Keyboard);
+                    await Task.Delay(300);
+                    SaveScreenshot(keyboard, Path.ChangeExtension(keyboardShot, null) + "-keyboard.png");
+                }
+
+                keyboard.Close();
+            }
+            finally
+            {
+                StudioSettings.Save("keymap", savedKeymap ?? "");
+                StudioSettings.Save("keys", savedKeys ?? "");
+                window.ReloadKeys();
+            }
+
             // Settings: the AI agent section, as the Agent pane's button opens it.
             var settingsWindow = window.OpenSettings(Views.SettingsWindow.Agent);
             Check("settings window", settingsWindow.IsVisible && settingsWindow.Section == Views.SettingsWindow.Agent && settingsWindow.Command.Length > 0, settingsWindow.Section);

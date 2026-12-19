@@ -62,6 +62,13 @@ internal sealed class ConsoleView : DockPanel
     /// <summary>Raised with the code when the user presses Enter in the input line.</summary>
     public event EventHandler<string>? Submitted;
 
+    /// <summary>Empties the transcript; the session and its bindings stay.</summary>
+    public void Clear()
+    {
+        FlushPending();
+        _transcript.Text = "";
+    }
+
     /// <summary>Everything the console shows, as text.</summary>
     public string Transcript => _transcript.Text ?? "";
 
