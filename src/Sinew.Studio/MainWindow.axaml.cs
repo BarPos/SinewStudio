@@ -264,6 +264,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         {
             NativeMenu.SetMenu(this, BuildMenu());
         }
+
         SetStatus("Ready");
         UpdateTitle();
         Opened += async (_, _) => await StartLanguageServerAsync();
@@ -644,9 +645,15 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     internal void ReloadKeys()
     {
         Commands = Keymaps.Keymap.Apply(_defaultCommands, Keymaps.Keymap.LoadPreset(), Keymaps.Keymap.LoadOwn());
-        if (OperatingSystem.IsMacOS())
+
+        // macOS cannot swap the window's menu for a new one ("The menu being updated does not match"), so the
+        // items it already has only get their new keys.
+        foreach (var command in Commands)
         {
-            NativeMenu.SetMenu(this, BuildMenu());
+            if (_menuItems.TryGetValue((command.Category, command.Title), out var item))
+            {
+                item.Gesture = command.Shortcut?.Gesture;
+            }
         }
     }
 
@@ -734,6 +741,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     /// <summary>Opens the palette on the commands (Ctrl+Shift+P).</summary>
     internal void ShowCommandPalette() => Palette.ShowCommands(Commands);
 
+    private readonly Dictionary<(string Category, string Title), NativeMenuItem> _menuItems = new();
+
     /// <summary>The macOS menu bar: the same commands, so Cmd shortcuts reach Studio through the system.</summary>
     private NativeMenu BuildMenu()
     {
@@ -748,6 +757,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
                 {
                     item.Gesture = shortcut.Gesture;
                 }
+
+                _menuItems[(command.Category, command.Title)] = item;
 
                 item.Click += async (_, _) => await command.Run();
                 items.Items.Add(item);
