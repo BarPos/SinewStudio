@@ -119,6 +119,7 @@ jobs:
 
       - name: Install from the disk image and test (macOS)
         if: runner.os == 'macOS'
+        timeout-minutes: 20
         run: packaging/macos/test-dmg.sh "sinew-studio-$STUDIO_VERSION-${{ matrix.rid }}.dmg" "$STUDIO_VERSION"
 
       - name: MSI (Windows)
@@ -128,6 +129,7 @@ jobs:
 
       - name: Install from the MSI and test (Windows)
         if: runner.os == 'Windows'
+        timeout-minutes: 20
         shell: pwsh
         run: packaging/windows/test-msi.ps1 -Msi "sinew-studio-$($env:STUDIO_VERSION)-${{ matrix.rid }}.msi" -Version $env:STUDIO_VERSION
 
