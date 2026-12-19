@@ -17,6 +17,10 @@ internal sealed class SettingsWindow : Window
     public const string General = "General";
     public const string Agent = "AI agent";
     public const string Completion = "AI completion";
+    public const string Updates = "Updates";
+
+    /// <summary>Looks for a new version now, as Check now does.</summary>
+    public Func<Task<Sinew.Studio.Updates.StudioRelease?>>? CheckForUpdates { get; set; }
 
     /// <summary>Raised when the AI completion settings were saved.</summary>
     public event Action? CompletionChanged;
@@ -48,7 +52,7 @@ internal sealed class SettingsWindow : Window
 
         _sections = new ListBox
         {
-            ItemsSource = new[] { General, Agent, Completion },
+            ItemsSource = new[] { General, Agent, Completion, Updates },
             SelectedItem = section,
             Width = 170,
             Margin = new Thickness(8),
@@ -88,6 +92,7 @@ internal sealed class SettingsWindow : Window
         {
             Agent => AgentPage(),
             Completion => CompletionPage(),
+            Updates => UpdatesPage(),
             _ => GeneralPage(),
         };
     }
@@ -116,6 +121,66 @@ internal sealed class SettingsWindow : Window
                 Heading("General"),
                 new TextBlock { Text = "Theme", FontWeight = FontWeight.SemiBold },
                 themes,
+            },
+        };
+    }
+
+    private Control UpdatesPage()
+    {
+        var settings = Sinew.Studio.Updates.UpdateSettings.Load();
+        var automatic = new CheckBox { Content = "Look for a new version when Studio starts (at most once a day)", IsChecked = settings.Automatic };
+        var preReleases = new CheckBox { Content = "Include pre-releases (every release before v1.0 is one)", IsChecked = settings.PreReleases };
+        void Save() => (Sinew.Studio.Updates.UpdateSettings.Load() with
+        {
+            Automatic = automatic.IsChecked == true,
+            PreReleases = preReleases.IsChecked == true,
+        }).Save();
+        automatic.IsCheckedChanged += (_, _) => Save();
+        preReleases.IsCheckedChanged += (_, _) => Save();
+
+        var result = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, Classes = { "muted" } };
+        var check = new Button { Content = "Check now", Classes = { "primary" } };
+        check.Click += async (_, _) =>
+        {
+            if (CheckForUpdates is null)
+            {
+                return;
+            }
+
+            check.IsEnabled = false;
+            result.Text = "Looking…";
+            var release = await CheckForUpdates();
+            result.Text = release is null ? "No newer version (or GitHub could not be reached; the status bar says which)." : $"Sinew Studio {release.Number} is out.";
+            check.IsEnabled = true;
+        };
+
+        var unignore = new Button { Content = $"Offer {settings.Ignored} again", IsVisible = settings.Ignored is not null };
+        unignore.Click += (_, _) =>
+        {
+            (Sinew.Studio.Updates.UpdateSettings.Load() with { Ignored = null }).Save();
+            unignore.IsVisible = false;
+        };
+
+        var installation = Sinew.Studio.Updates.Installation.Current;
+        string how = installation.Kind switch
+        {
+            Sinew.Studio.Updates.InstallKind.WindowsInstaller => "Installed with the MSI: an update downloads the new MSI, checks it, installs it and opens Studio again.",
+            Sinew.Studio.Updates.InstallKind.MacApp => "Installed from the disk image: an update downloads the new one, checks it, replaces this app and opens it again.",
+            _ => "Not installed with the MSI or the disk image (a zip, Linux or a build from source): an update opens the release page to download it.",
+        };
+
+        return new StackPanel
+        {
+            Spacing = 10,
+            Children =
+            {
+                Heading("Updates"),
+                new TextBlock { Text = $"This is Sinew Studio {StudioInfo.Version}, with the Sinew engine {StudioInfo.EngineVersion}.", TextWrapping = TextWrapping.Wrap },
+                automatic,
+                preReleases,
+                new TextBlock { Text = how, TextWrapping = TextWrapping.Wrap, FontSize = 12.5, Classes = { "muted" } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { check, unignore } },
+                result,
             },
         };
     }
