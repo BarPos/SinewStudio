@@ -10,6 +10,7 @@ using AvaloniaEdit.TextMate;
 using Dock.Model.Avalonia;
 using Dock.Model.Avalonia.Controls;
 using Dock.Model.Core;
+using Sinew.Studio.Completion;
 using Sinew.Studio.Editor;
 using Sinew.Studio.Notebooks;
 using Sinew.Studio.Session;
@@ -45,14 +46,15 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly ReportsView _reports;
     private readonly EnvironmentView _environment;
     private readonly Factory _factory;
-    private readonly DocumentDock _documents;
+    private DocumentDock _documents = null!;
+    private readonly Dictionary<string, (Tool Tool, string Home)> _tools = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (Document Document, DataView View)> _dataViews = new(StringComparer.Ordinal);
-    private readonly Tool _plotsTool;
-    private readonly Tool _reportsTool;
-    private readonly ToolDock _outputDock;
-    private readonly Document _editorDocument;
+    private Document _editorDocument = null!;
+    private readonly DockPanel _editorPanel;
     private readonly LanguageFeatures _language;
     private readonly NotebookView _notebook;
+    private readonly InlineCompletion _inline;
+    private (ICompletionProvider? Provider, CompletionSettings Settings)? _completionSource;
     private readonly DispatcherTimer _notebookCheck;
     private readonly AgentView _agent;
     private readonly ProjectView _files;
@@ -127,6 +129,23 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _language = new LanguageFeatures(_editor, DocumentUri(NotebookText.IsNotebook(file) ? null : file));
         _language.DiagnosticsChanged += () => SetStatus(_status);
         _language.NotebookDiagnostics += _notebook.ShowProblems;
+        _inline = new InlineCompletion(
+            _editor,
+            () => CompletionSource,
+            CompletionNamesAsync,
+            () => _file is null ? "untitled.snw" : Path.GetFileName(_file),
+            () => _language.IsCompletionOpen);
+        _inline.Busy += busy =>
+        {
+            if (busy)
+            {
+                SetStatus("Asking for an AI suggestion…");
+            }
+            else
+            {
+                SetStatus(_inline.LastError is { } error ? "AI completion failed: " + error : _inline.Suggestion is null ? "No AI suggestion" : "AI suggestion: Tab accepts it, Esc hides it");
+            }
+        };
 
         _console = new ConsoleView();
         _console.Submitted += async (_, code) => await RunAsync(code);
@@ -136,7 +155,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _session.PictureShown += png => Dispatcher.UIThread.Post(() =>
         {
             _plots.Show(png);
-            _outputDock!.ActiveDockable = _plotsTool;
+            ShowTool("Plots");
         });
         _reports = new ReportsView();
         _environment = new EnvironmentView();
@@ -147,7 +166,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Host = this,
             Tools = this,
             Folder = () => _project ?? (_file is null ? _session.BaseDirectory : Path.GetDirectoryName(_file)!),
-            OpenFile = () => _file,
+            OpenFile = EditorState,
         };
         _files = new ProjectView();
         _files.FileOpened += async path => await OpenFromFilesAsync(path);
@@ -172,6 +191,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Child = new DockPanel { Children = { barButtons, _diskText } },
         };
         DockPanel.SetDock(_diskBar, Avalonia.Controls.Dock.Top);
+        _editorPanel = new DockPanel { Children = { _diskBar, _editorContent } };
         _editorContent.Content = _editor;
         _diskTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _diskTimer.Tick += async (_, _) =>
@@ -180,102 +200,18 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             await OnDiskChangedAsync();
         };
 
-        var factory = _factory = new Factory();
-        var editorDocument = _editorDocument = new Document
+        var factory = _factory = new Factory
         {
-            Id = "Editor",
-            Title = file is null ? "untitled.snw" : Path.GetFileName(file),
-            Content = new DockPanel { Children = { _diskBar, _editorContent } },
-            CanClose = false,
+            // A pane dragged out of the window floats in a window of its own. Without these Dock has no window to
+            // put it in, and the pane disappeared.
+            HostWindowLocator = new Dictionary<string, Func<IHostWindow?>>
+            {
+                [nameof(IDockWindow)] = () => new Dock.Avalonia.Controls.HostWindow(),
+            },
+            DefaultHostWindowLocator = () => new Dock.Avalonia.Controls.HostWindow(),
         };
-        var documents = _documents = new DocumentDock
-        {
-            Id = "Documents",
-            Proportion = 0.62,
-            CanCreateDocument = false,
-            VisibleDockables = factory.CreateList<IDockable>(editorDocument),
-            ActiveDockable = editorDocument,
-        };
-
-        var consoleTool = new Tool { Id = "Console", Title = "Console", Content = _console, CanClose = false };
-        var consoleDock = new ToolDock
-        {
-            Id = "ConsoleDock",
-            Alignment = Alignment.Bottom,
-            Proportion = 0.38,
-            VisibleDockables = factory.CreateList<IDockable>(consoleTool),
-            ActiveDockable = consoleTool,
-        };
-
-        var center = new ProportionalDock
-        {
-            Id = "Center",
-            Orientation = DockOrientation.Vertical,
-            Proportion = 0.52,
-            VisibleDockables = factory.CreateList<IDockable>(documents, new ProportionalDockSplitter(), consoleDock),
-        };
-
-        var projectTool = new Tool
-        {
-            Id = "Project",
-            Title = "Files",
-            Content = _files,
-            CanClose = false,
-        };
-        var projectDock = new ToolDock
-        {
-            Id = "ProjectDock",
-            Alignment = Alignment.Left,
-            Proportion = 0.16,
-            VisibleDockables = factory.CreateList<IDockable>(projectTool),
-            ActiveDockable = projectTool,
-        };
-
-        var environmentTool = new Tool { Id = "Environment", Title = "Environment", Content = _environment, CanClose = false };
-        var agentTool = new Tool { Id = "Agent", Title = "Agent", Content = _agent, CanClose = false };
-        var environmentDock = new ToolDock
-        {
-            Id = "EnvironmentDock",
-            Alignment = Alignment.Right,
-            Proportion = 0.4,
-            VisibleDockables = factory.CreateList<IDockable>(environmentTool, agentTool),
-            ActiveDockable = environmentTool,
-        };
-
-        _plotsTool = new Tool { Id = "Plots", Title = "Plots", Content = _plots, CanClose = false };
-        _reportsTool = new Tool { Id = "Reports", Title = "Reports", Content = _reports, CanClose = false };
-        _outputDock = new ToolDock
-        {
-            Id = "OutputDock",
-            Alignment = Alignment.Right,
-            Proportion = 0.6,
-            VisibleDockables = factory.CreateList<IDockable>(_plotsTool, _reportsTool),
-            ActiveDockable = _plotsTool,
-        };
-
-        var right = new ProportionalDock
-        {
-            Id = "Right",
-            Orientation = DockOrientation.Vertical,
-            Proportion = 0.32,
-            VisibleDockables = factory.CreateList<IDockable>(environmentDock, new ProportionalDockSplitter(), _outputDock),
-        };
-
-        var main = new ProportionalDock
-        {
-            Id = "Main",
-            Orientation = DockOrientation.Horizontal,
-            VisibleDockables = factory.CreateList<IDockable>(
-                projectDock, new ProportionalDockSplitter(), center, new ProportionalDockSplitter(), right),
-        };
-
-        var root = new RootDock
-        {
-            Id = "Root",
-            VisibleDockables = factory.CreateList<IDockable>(main),
-            DefaultDockable = main,
-            ActiveDockable = main,
-        };
+        factory.WindowClosed += (_, _) => Dispatcher.UIThread.Post(RestoreMissing);
+        var root = BuildLayout();
 
         if (NotebookText.IsNotebook(file))
         {
@@ -287,7 +223,6 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         factory.InitLayout(root);
         DockHost.Factory = factory;
         DockHost.Layout = root;
-        Layout = root;
 
         RunLineButton.Click += async (_, _) => await RunLineAsync();
         RunFileButton.Click += async (_, _) =>
@@ -425,6 +360,31 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         {
             SetStatus($"Could not open {path}: {ex.Message}");
         }
+    }
+
+    /// <summary>Starts a new, unsaved script in the editor. With unsaved changes it does nothing and says so.</summary>
+    internal async Task NewScriptAsync(string text = "", bool force = false)
+    {
+        if (_dirty && !force)
+        {
+            SetStatus("Save the open file first, or Save as, before starting a new one");
+            return;
+        }
+
+        _file = null;
+        _editorContent.Content = _editor;
+        await _language.CloseNotebookAsync();
+        _editor.Text = text;
+        _editor.CaretOffset = 0;
+        await _language.ReopenAsync(DocumentUri(null));
+        _savedText = text;
+        _diskBar.IsVisible = false;
+        _dirty = false;
+        UpdateTitle();
+        _factory.SetActiveDockable(_editorDocument);
+        Watch();
+        SetStatus("New file");
+        _editor.Focus();
     }
 
     /// <summary>Shows <paramref name="path"/> in the editor in place of the current file.</summary>
@@ -610,18 +570,24 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("Run", "Run line or selection", new(Key.Enter, Command: true), RunLineOnceAsync),
             Command("Run", "Run file", new(Key.Enter, Command: true, Shift: true), RunFileOnceAsync),
             Command("Run", "Stop the run", null, Sync(() => CancelRun())),
+            Command("File", "New file", new(Key.N, Command: true), () => NewScriptAsync()),
             Command("File", "Open file…", new(Key.O, Command: true), OpenAsync),
             Command("File", "Open folder…", new(Key.O, Command: true, Shift: true), OpenFolderAsync),
             Command("File", "Save", new(Key.S, Command: true), () => SaveAsync(saveAs: false)),
             Command("File", "Save as…", new(Key.S, Command: true, Shift: true), () => SaveAsync(saveAs: true)),
             Command("Edit", "Format the file", new(Key.F, Shift: true, Alt: true), FormatAsync),
-            Command("View", "Show Plots", null, Sync(() => _outputDock.ActiveDockable = _plotsTool)),
+            Command("Edit", "Suggest code with AI (Alt+\\)", null, () => _inline.RequestAsync()),
+            Command("View", "Show Plots", null, Sync(() => ShowTool("Plots"))),
             Command("View", "Show Reports", null, Sync(ShowReportsPane)),
-            Command("View", "Show Environment", null, Sync(() => ShowTool("EnvironmentDock", "Environment"))),
+            Command("View", "Show Environment", null, Sync(() => ShowTool("Environment"))),
+            Command("View", "Show Files", null, Sync(() => ShowTool("Project"))),
+            Command("View", "Show the console", null, Sync(() => ShowTool("Console"))),
+            Command("View", "Reset layout", null, Sync(ResetLayout)),
             Command("View", "Show the agent", null, Sync(ShowAgentPane)),
             Command("View", "Focus the console", null, Sync(_console.FocusInput)),
             Command("Preferences", "Settings", new(Key.OemComma, Command: true), Sync(() => OpenSettings(SettingsWindow.General))),
             Command("Preferences", "AI agent settings", null, Sync(() => OpenSettings(SettingsWindow.Agent))),
+            Command("Preferences", "AI completion settings", null, Sync(() => OpenSettings(SettingsWindow.Completion))),
         };
         list.Add(Command("Preferences", "Theme: follow the system", null, Sync(() => StudioSettings.ApplyTheme("system"))));
         foreach (var theme in StudioThemes.All)
@@ -669,14 +635,6 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     /// <summary>Opens the palette on the commands (Ctrl+Shift+P).</summary>
     internal void ShowCommandPalette() => Palette.ShowCommands(Commands);
 
-    private void ShowTool(string dockId, string toolId)
-    {
-        if (FindDock(Layout, dockId) is IDock dock && dock.VisibleDockables?.FirstOrDefault(d => d.Id == toolId) is { } tool)
-        {
-            dock.ActiveDockable = tool;
-        }
-    }
-
     /// <summary>The macOS menu bar: the same commands, so Cmd shortcuts reach Studio through the system.</summary>
     private NativeMenu BuildMenu()
     {
@@ -702,8 +660,268 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         return menu;
     }
 
+    /// <summary>
+    /// Builds the default layout: Files on the left, the editor over the Console in the middle, Environment and
+    /// Agent over Plots and Reports on the right. Each pane remembers its home dock, so a pane whose floating window
+    /// was closed goes back there.
+    /// </summary>
+    private RootDock BuildLayout()
+    {
+        var factory = _factory;
+        _tools.Clear();
+        Tool MakeTool(string id, string title, object content, string home)
+        {
+            var tool = new Tool { Id = id, Title = title, Content = content, CanClose = false };
+            _tools[id] = (tool, home);
+            return tool;
+        }
+
+        var editorDocument = _editorDocument = new Document
+        {
+            Id = "Editor",
+            Title = "untitled.snw",
+            Content = _editorPanel,
+            CanClose = false,
+        };
+        var documents = _documents = new DocumentDock
+        {
+            Id = "Documents",
+            Proportion = 0.62,
+            CanCreateDocument = false,
+            VisibleDockables = factory.CreateList<IDockable>(editorDocument),
+            ActiveDockable = editorDocument,
+        };
+
+        var consoleTool = MakeTool("Console", "Console", _console, "ConsoleDock");
+        var consoleDock = new ToolDock
+        {
+            Id = "ConsoleDock",
+            Alignment = Alignment.Bottom,
+            Proportion = 0.38,
+            VisibleDockables = factory.CreateList<IDockable>(consoleTool),
+            ActiveDockable = consoleTool,
+        };
+
+        var center = new ProportionalDock
+        {
+            Id = "Center",
+            Orientation = DockOrientation.Vertical,
+            Proportion = 0.52,
+            VisibleDockables = factory.CreateList<IDockable>(documents, new ProportionalDockSplitter(), consoleDock),
+        };
+
+        var projectTool = MakeTool("Project", "Files", _files, "ProjectDock");
+        var projectDock = new ToolDock
+        {
+            Id = "ProjectDock",
+            Alignment = Alignment.Left,
+            Proportion = 0.16,
+            VisibleDockables = factory.CreateList<IDockable>(projectTool),
+            ActiveDockable = projectTool,
+        };
+
+        var environmentTool = MakeTool("Environment", "Environment", _environment, "EnvironmentDock");
+        var agentTool = MakeTool("Agent", "Agent", _agent, "EnvironmentDock");
+        var environmentDock = new ToolDock
+        {
+            Id = "EnvironmentDock",
+            Alignment = Alignment.Right,
+            Proportion = 0.4,
+            VisibleDockables = factory.CreateList<IDockable>(environmentTool, agentTool),
+            ActiveDockable = environmentTool,
+        };
+
+        var plotsTool = MakeTool("Plots", "Plots", _plots, "OutputDock");
+        var reportsTool = MakeTool("Reports", "Reports", _reports, "OutputDock");
+        var outputDock = new ToolDock
+        {
+            Id = "OutputDock",
+            Alignment = Alignment.Right,
+            Proportion = 0.6,
+            VisibleDockables = factory.CreateList<IDockable>(plotsTool, reportsTool),
+            ActiveDockable = plotsTool,
+        };
+
+        var right = new ProportionalDock
+        {
+            Id = "Right",
+            Orientation = DockOrientation.Vertical,
+            Proportion = 0.32,
+            VisibleDockables = factory.CreateList<IDockable>(environmentDock, new ProportionalDockSplitter(), outputDock),
+        };
+
+        var main = new ProportionalDock
+        {
+            Id = "Main",
+            Orientation = DockOrientation.Horizontal,
+            VisibleDockables = factory.CreateList<IDockable>(
+                projectDock, new ProportionalDockSplitter(), center, new ProportionalDockSplitter(), right),
+        };
+
+        var root = new RootDock
+        {
+            Id = "Root",
+            VisibleDockables = factory.CreateList<IDockable>(main),
+            DefaultDockable = main,
+            ActiveDockable = main,
+        };
+
+        _layout = root;
+        return root;
+    }
+
     /// <summary>The dock layout, for the smoke test.</summary>
-    internal IDock Layout { get; }
+    internal IDock Layout => _layout;
+
+    private RootDock _layout = null!;
+
+    /// <summary>Puts back any pane that is in neither the window nor a floating window, such as one whose floating window was closed.</summary>
+    private void RestoreMissing()
+    {
+        foreach (var (tool, home) in _tools.Values)
+        {
+            if (!IsPlaced(tool))
+            {
+                Restore(tool, home);
+            }
+        }
+
+        if (!IsPlaced(_editorDocument))
+        {
+            _factory.AddDockable(_documents, _editorDocument);
+            _factory.SetActiveDockable(_editorDocument);
+        }
+    }
+
+    private bool IsPlaced(IDockable dockable)
+        => Contains(_layout, dockable) || (_layout.Windows?.Any(w => w.Layout is { } floating && Contains(floating, dockable)) ?? false);
+
+    private static bool Contains(IDockable root, IDockable dockable)
+        => ReferenceEquals(root, dockable) || (root is IDock { VisibleDockables: { } children } && children.Any(child => Contains(child, dockable)));
+
+    private void Restore(Tool tool, string home)
+    {
+        var dock = FindDock(_layout, home) as IDock ?? AllDocks(_layout).OfType<ToolDock>().FirstOrDefault();
+        if (dock is null)
+        {
+            return;
+        }
+
+        _factory.AddDockable(dock, tool);
+        _factory.SetActiveDockable(tool);
+    }
+
+    private static IEnumerable<IDockable> AllDocks(IDockable root)
+        => root is IDock { VisibleDockables: { } children } ? children.SelectMany(AllDocks).Prepend(root) : [root];
+
+    /// <summary>Closes floating windows and puts every pane back where it started.</summary>
+    internal void ResetLayout()
+    {
+        foreach (var window in _layout.Windows?.ToList() ?? [])
+        {
+            _factory.CloseWindow(window);
+        }
+
+        DockHost.Layout = null;
+        // The panes' content must leave the old layout's controls before the new layout can show it.
+        Dispatcher.UIThread.Post(() =>
+        {
+            var root = BuildLayout();
+            _factory.InitLayout(root);
+            DockHost.Layout = root;
+            UpdateTitle();
+            SetStatus("Layout reset");
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>The completion source the settings name, made once and again after the settings change.</summary>
+    private (ICompletionProvider? Provider, CompletionSettings Settings) CompletionSource
+        => _completionSource ??= MakeCompletionSource(CompletionSettings.Load());
+
+    private (ICompletionProvider? Provider, CompletionSettings Settings) MakeCompletionSource(CompletionSettings settings)
+    {
+        if (settings.Problem(_agent.Session is not null) is not null)
+        {
+            return (null, settings);
+        }
+
+        ICompletionProvider? provider = settings.Source switch
+        {
+            Completion.CompletionSource.Claude => new ClaudeCompletionProvider(settings.EffectiveClaudeKey, settings.ClaudeModel),
+            Completion.CompletionSource.OpenAiCompatible => new ServerCompletionProvider(settings.ServerUrl, settings.ServerModel.Trim(), settings.ServerKey),
+            Completion.CompletionSource.Agent => new AgentCompletionProvider(() => Dispatcher.UIThread.InvokeAsync(async () =>
+            {
+                if (_agent.Session is null && Agents.AgentSettings.IsConfigured)
+                {
+                    await _agent.ConnectAsync(Agents.AgentSettings.LoadCommand());
+                }
+
+                return _agent.Session;
+            })),
+            _ => null,
+        };
+        return (provider, settings);
+    }
+
+    /// <summary>Uses new completion settings from now on.</summary>
+    internal void CompletionSettingsChanged()
+    {
+        _inline.Clear();
+        _completionSource = null;
+    }
+
+    internal InlineCompletion InlineCompletion => _inline;
+
+    private async Task<string> CompletionNamesAsync()
+    {
+        try
+        {
+            var bindings = await _session.GetBindingsAsync();
+            return string.Join('\n', bindings.Take(60).Select(b => b.Columns is { } columns
+                ? $"{b.Name}: table ({string.Join(", ", columns.Select(c => $"{c.Name} {c.Type}"))})"
+                : $"{b.Name}: {b.Type}"));
+        }
+        catch (InvalidOperationException)
+        {
+            return "";
+        }
+    }
+
+    /// <summary>Floats a pane in a window of its own, for the smoke test.</summary>
+    internal void FloatTool(string id) => _factory.FloatDockable(_tools[id].Tool);
+
+    /// <summary>The floating windows, for the smoke test.</summary>
+    internal IReadOnlyList<IDockWindow> FloatingWindows => _layout.Windows?.ToList() ?? [];
+
+    internal void CloseFloatingWindow(IDockWindow window) => _factory.CloseWindow(window);
+
+    /// <summary>Whether a pane is in the window (true) or a floating window (also true), not lost.</summary>
+    internal bool IsToolPlaced(string id, out bool floating)
+    {
+        var tool = _tools[id].Tool;
+        floating = !Contains(_layout, tool);
+        return IsPlaced(tool);
+    }
+
+    /// <summary>Brings a pane to the front, wherever it is; a pane that was lost goes back to its home dock.</summary>
+    internal void ShowTool(string id)
+    {
+        if (!_tools.TryGetValue(id, out var entry))
+        {
+            return;
+        }
+
+        if (!IsPlaced(entry.Tool))
+        {
+            Restore(entry.Tool, entry.Home);
+        }
+
+        if (entry.Tool.Owner is IDock owner)
+        {
+            owner.ActiveDockable = entry.Tool;
+        }
+    }
+
 
     internal TextEditor Editor => _editor;
 
@@ -746,7 +964,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         if (outcome.Png is not null)
         {
             _plots.Show(outcome.Png);
-            _outputDock.ActiveDockable = _plotsTool;
+            ShowTool("Plots");
         }
 
         if (outcome.Html is not null)
@@ -843,12 +1061,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     /// <summary>Brings the Agent pane to the front.</summary>
     internal void ShowAgentPane()
     {
-        var dock = FindDock(Layout, "EnvironmentDock") as IDock;
-        var tool = dock?.VisibleDockables?.FirstOrDefault(d => d.Id == "Agent");
-        if (dock is not null && tool is not null)
-        {
-            dock.ActiveDockable = tool;
-        }
+        ShowTool("Agent");
     }
 
     private static IDockable? FindDock(IDockable dockable, string id)
@@ -875,24 +1088,64 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             }
 
             // The agent's edit goes into the editor, unsaved, so it can be read, undone or saved.
-            if (IsNotebookOpen)
-            {
-                _notebook.Load(content);
-                _ = _language.NotebookChangedAsync();
-            }
-            else
-            {
-                _editor.Document.Text = content;
-            }
-
-            MarkDirty();
-            SetStatus($"The agent edited {Path.GetFileName(path)}; save to keep it");
-            return true;
+            return SetEditorText(content, "The agent") is null;
         });
 
     Task<RunOutcome> Agents.IStudioTools.RunInConsoleAsync(string code) => Dispatcher.UIThread.InvokeAsync(() => RunAsync(code));
 
     SessionHost Agents.IStudioTools.Session => _session;
+
+    Task<Agents.StudioEditorState> Agents.IStudioTools.GetEditorAsync() => Dispatcher.UIThread.InvokeAsync(EditorState).GetTask();
+
+    Task<string?> Agents.IStudioTools.SetEditorTextAsync(string text) => Dispatcher.UIThread.InvokeAsync<string?>(() => SetEditorText(text, "The agent")).GetTask();
+
+    Task<Agents.StudioWindowState> Agents.IStudioTools.GetWindowStateAsync() => Dispatcher.UIThread.InvokeAsync(() =>
+    {
+        IEnumerable<Agents.StudioProblem> problems = IsNotebookOpen
+            ? _notebook.ProblemsInFile().Select(p => new Agents.StudioProblem(p.Line, p.Column, p.IsError, p.Message))
+            : _language.Diagnostics.Select(d =>
+            {
+                var at = _editor.Document.GetLocation(Math.Min(d.Start, _editor.Document.TextLength));
+                return new Agents.StudioProblem(at.Line, at.Column, d.IsError, d.Message);
+            });
+        return new Agents.StudioWindowState(EditorState(), _project, _console.Transcript, problems.ToList(), _plots.CurrentPng, _plots.Count, StatusText.Text ?? "");
+    }).GetTask();
+
+    /// <summary>The open file as the person sees it, for the agent.</summary>
+    internal Agents.StudioEditorState EditorState()
+    {
+        string name = _file is null ? (IsNotebookOpen ? "untitled.snwnb" : "untitled.snw") : Path.GetFileName(_file);
+        var caret = _editor.TextArea.Caret;
+        return IsNotebookOpen
+            ? new Agents.StudioEditorState(_file, name, _notebook.Text, true, _dirty, 1, 1, "")
+            : new Agents.StudioEditorState(_file, name, _editor.Text, false, _dirty, caret.Line, caret.Column, _editor.SelectedText ?? "");
+    }
+
+    /// <summary>Replaces the open file's text in the editor, unsaved; Ctrl+Z undoes it in a script.</summary>
+    internal string? SetEditorText(string content, string who)
+    {
+        if (IsNotebookOpen)
+        {
+            try
+            {
+                _notebook.Load(content);
+            }
+            catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
+            {
+                return "the notebook text could not be read: " + ex.Message;
+            }
+
+            _ = _language.NotebookChangedAsync();
+        }
+        else
+        {
+            _editor.Document.Replace(0, _editor.Document.TextLength, content);
+        }
+
+        MarkDirty();
+        SetStatus($"{who} edited {(_file is null ? "the file" : Path.GetFileName(_file))}; save to keep it");
+        return null;
+    }
 
     bool Agents.IAgentHost.MayUse(string path) => MayUse(path);
 
@@ -1150,7 +1403,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     /// <summary>Brings the Reports pane to the front, so its web view is created.</summary>
     internal void ShowReportsPane()
     {
-        _outputDock.ActiveDockable = _reportsTool;
+        ShowTool("Reports");
         _reports.EnsureWebView();
     }
 
@@ -1233,6 +1486,19 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         }
 
         var settings = _settings = new SettingsWindow(_agent, section);
+        settings.CompletionChanged += CompletionSettingsChanged;
+        settings.TryCompletion = async chosen =>
+        {
+            var (provider, _) = MakeCompletionSource(chosen);
+            if (provider is null)
+            {
+                return "";
+            }
+
+            var example = new CompletionRequest("example.snw", "sales = read csv \"sales.csv\"\ntotals = sales | group by region | summarize total = ", "", "");
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            return await Task.Run(() => provider.CompleteAsync(example, cancel.Token));
+        };
         settings.Closed += (_, _) =>
         {
             _settings = null;

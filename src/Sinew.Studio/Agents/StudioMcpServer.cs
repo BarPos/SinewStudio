@@ -16,6 +16,58 @@ internal interface IStudioTools
     Task<RunOutcome> RunInConsoleAsync(string code);
 
     SessionHost Session { get; }
+
+    /// <summary>The file in the editor as the person sees it, unsaved changes included.</summary>
+    Task<StudioEditorState> GetEditorAsync();
+
+    /// <summary>Puts <paramref name="text"/> in the editor, unsaved and undoable, and returns null; or says why it could not.</summary>
+    Task<string?> SetEditorTextAsync(string text);
+
+    /// <summary>What Studio shows: the open file, the project, the console, problems, charts and reports.</summary>
+    Task<StudioWindowState> GetWindowStateAsync();
+}
+
+/// <summary>The open file. <paramref name="Path"/> is null for a file that was never saved.</summary>
+internal sealed record StudioEditorState(string? Path, string Name, string Text, bool IsNotebook, bool HasUnsavedChanges, int CaretLine, int CaretColumn, string Selection);
+
+/// <summary>A problem in the open file, lines and columns from 1.</summary>
+internal sealed record StudioProblem(int Line, int Column, bool IsError, string Message);
+
+internal sealed record StudioWindowState(
+    StudioEditorState Editor,
+    string? ProjectFolder,
+    string Console,
+    IReadOnlyList<StudioProblem> Problems,
+    byte[]? Chart,
+    int ChartCount,
+    string Status);
+
+/// <summary>Exact text replacement, as the agent asks for it in <c>studio_edit_file</c>.</summary>
+internal static class TextEdits
+{
+    /// <summary>Replaces <paramref name="oldText"/> with <paramref name="newText"/>; returns null and the new text, or why it could not.</summary>
+    public static string? Replace(string text, string oldText, string newText, bool all, out string result)
+    {
+        result = text;
+        if (oldText.Length == 0)
+        {
+            return "old_text is empty; give the exact text to replace, or use studio_write_file for the whole file";
+        }
+
+        int first = text.IndexOf(oldText, StringComparison.Ordinal);
+        if (first < 0)
+        {
+            return "old_text was not found in the open file; read it again with studio_read_file";
+        }
+
+        if (!all && text.IndexOf(oldText, first + 1, StringComparison.Ordinal) >= 0)
+        {
+            return "old_text appears more than once; give more surrounding text, or set all to true";
+        }
+
+        result = all ? text.Replace(oldText, newText, StringComparison.Ordinal) : string.Concat(text.AsSpan(0, first), newText, text.AsSpan(first + oldText.Length));
+        return null;
+    }
 }
 
 /// <summary>
@@ -135,7 +187,7 @@ internal sealed class StudioMcpServer : IAsyncDisposable
                     ["protocolVersion"] = message["params"]?["protocolVersion"]?.GetValue<string>() is { } asked && Versions.Contains(asked) ? asked : Versions[0],
                     ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
                     ["serverInfo"] = new JsonObject { ["name"] = "sinew-studio", ["title"] = "Sinew Studio", ["version"] = StudioInfo.Version },
-                    ["instructions"] = "These tools work on the Sinew console session open in the user's Sinew Studio window. Use studio_run to run Sinew where the user sees it (console, Plots and Environment panes); the names the user bound are there. Read the language reference with the sinew server's sinew_docs.",
+                    ["instructions"] = "These tools work in the user's Sinew Studio window. The file the user has open lives in Studio's editor and may have unsaved changes or not be on disk at all: read it with studio_read_file and change it with studio_edit_file or studio_write_file, never with disk reads or writes. studio_state shows the console, problems, the project and the chart on show. Use studio_run to run Sinew where the user sees it (console, Plots and Environment panes); the names the user bound are there. Read the language reference with the sinew server's sinew_docs.",
                 },
                 "ping" => new JsonObject(),
                 "tools/list" => new JsonObject { ["tools"] = Tools() },
@@ -157,6 +209,18 @@ internal sealed class StudioMcpServer : IAsyncDisposable
     private static JsonArray Tools() => new(
         Tool("studio_run", "Run Sinew code in the user's Studio console session. The user sees the code and its result in the console; charts go to the Plots pane and new names to the Environment pane. Returns what it printed, its value or error, and a chart as a PNG image.",
             new JsonObject { ["code"] = Text("The Sinew code to run.") }, "code"),
+        Tool("studio_read_file", "Read the file open in the user's Studio editor exactly as they see it, unsaved changes included (it may not be saved to disk at all). Always use this, not a disk read, for the open file. Also gives its path, whether it has unsaved changes, the cursor and the selection. Lines are numbered from 1.", new JsonObject()),
+        Tool("studio_edit_file", "Change the file open in the user's Studio editor by replacing exact text. The change lands in the editor, unsaved and undoable with Ctrl+Z; the user saves it. Use this, not a disk write, for the open file, saved or not.",
+            new JsonObject
+            {
+                ["old_text"] = Text("The exact text to replace, unique in the file unless all is true."),
+                ["new_text"] = Text("The text to put in its place."),
+                ["all"] = new JsonObject { ["type"] = "boolean", ["description"] = "Replace every occurrence, false by default." },
+            }, "old_text", "new_text"),
+        Tool("studio_write_file", "Replace the whole text of the file open in the user's Studio editor (unsaved, undoable). For a notebook, give the whole .snwnb text.",
+            new JsonObject { ["text"] = Text("The file's new text.") }, "text"),
+        Tool("studio_state", "See what the user sees in Sinew Studio: the open file and its problems (errors and warnings from the language server), the project folder, the console's recent text, the status bar, and the chart on show in the Plots pane (as an image).",
+            new JsonObject { ["console_chars"] = new JsonObject { ["type"] = "integer", ["description"] = "How much of the console's end to return, 4000 characters by default.", ["minimum"] = 0, ["maximum"] = 60000 } }),
         Tool("studio_check", "Check Sinew code against the names bound in the user's console session, without running it.",
             new JsonObject { ["code"] = Text("The Sinew code to check.") }, "code"),
         Tool("studio_names", "List the names bound in the user's console session, with types, units, previews and table columns.", new JsonObject()),
@@ -221,6 +285,56 @@ internal sealed class StudioMcpServer : IAsyncDisposable
                 return Result(false, [.. content]);
             }
 
+            case "studio_read_file":
+            {
+                var editor = await _tools.GetEditorAsync().ConfigureAwait(false);
+                return Result(false, TextContent(Describe(editor) + "\n\n" + Numbered(editor.Text)));
+            }
+
+            case "studio_edit_file":
+            {
+                var editor = await _tools.GetEditorAsync().ConfigureAwait(false);
+                string? problem = TextEdits.Replace(editor.Text, Required("old_text"), Required("new_text"), arguments["all"]?.GetValue<bool>() ?? false, out string changed);
+                problem ??= await _tools.SetEditorTextAsync(changed).ConfigureAwait(false);
+                return problem is null
+                    ? Result(false, TextContent($"Changed {editor.Name} in the editor (not saved)."))
+                    : Result(true, TextContent(problem));
+            }
+
+            case "studio_write_file":
+            {
+                string? problem = await _tools.SetEditorTextAsync(Required("text")).ConfigureAwait(false);
+                return problem is null
+                    ? Result(false, TextContent("Replaced the open file's text in the editor (not saved)."))
+                    : Result(true, TextContent(problem));
+            }
+
+            case "studio_state":
+            {
+                int chars = Math.Clamp(arguments["console_chars"]?.GetValue<int>() ?? 4000, 0, 60_000);
+                var state = await _tools.GetWindowStateAsync().ConfigureAwait(false);
+                var text = new StringBuilder();
+                text.Append(Describe(state.Editor)).Append('\n');
+                text.Append("Project folder: ").Append(state.ProjectFolder ?? "none open").Append('\n');
+                text.Append("Status bar: ").Append(state.Status).Append('\n');
+                text.Append(state.Problems.Count == 0 ? "Problems in the open file: none\n" : "Problems in the open file:\n");
+                foreach (var p in state.Problems)
+                {
+                    text.Append($"  line {p.Line}, column {p.Column}: {(p.IsError ? "error" : "warning")}: {p.Message}\n");
+                }
+
+                text.Append(state.ChartCount == 0 ? "Plots pane: no charts yet\n" : $"Plots pane: {state.ChartCount} charts in its history; the one on show is attached\n");
+                string console = state.Console.Length > chars ? "…" + state.Console[^chars..] : state.Console;
+                text.Append("Console (most recent last):\n").Append(console.Length == 0 ? "(empty)" : console);
+                var content = new List<JsonObject> { TextContent(text.ToString()) };
+                if (state.Chart is { } chart)
+                {
+                    content.Add(new JsonObject { ["type"] = "image", ["data"] = Convert.ToBase64String(chart), ["mimeType"] = "image/png" });
+                }
+
+                return Result(false, [.. content]);
+            }
+
             case "studio_check":
             {
                 var (error, warnings) = await _tools.Session.CheckAsync(Required("code")).ConfigureAwait(false);
@@ -274,6 +388,25 @@ internal sealed class StudioMcpServer : IAsyncDisposable
             default:
                 throw new ArgumentException($"unknown tool {name}");
         }
+    }
+
+    private static string Describe(StudioEditorState editor)
+    {
+        string where = editor.Path is null ? "never saved (it exists only in the editor)" : editor.Path;
+        string selection = editor.Selection.Length == 0 ? "" : $", selection: \"{(editor.Selection.Length > 500 ? editor.Selection[..500] + "…" : editor.Selection)}\"";
+        return $"Open {(editor.IsNotebook ? "notebook" : "file")}: {editor.Name}, {where}{(editor.HasUnsavedChanges ? ", with unsaved changes" : "")}; cursor at line {editor.CaretLine}, column {editor.CaretColumn}{selection}";
+    }
+
+    private static string Numbered(string text)
+    {
+        var lines = text.ReplaceLineEndings("\n").Split('\n');
+        var sb = new StringBuilder();
+        for (int i = 0; i < lines.Length; i++)
+        {
+            sb.Append((i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture).PadLeft(4)).Append('\t').Append(lines[i]).Append('\n');
+        }
+
+        return sb.ToString().TrimEnd('\n');
     }
 
     private static JsonObject TextContent(string text) => new() { ["type"] = "text", ["text"] = text.Length > 60_000 ? text[..60_000] + "\n… (cut)" : text };

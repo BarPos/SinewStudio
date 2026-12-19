@@ -52,6 +52,9 @@ internal sealed class LanguageFeatures : IAsyncDisposable
 
     public bool IsConnected => _client is { IsRunning: true };
 
+    /// <summary>Whether the completion list is open.</summary>
+    public bool IsCompletionOpen => _completion is not null;
+
     public string? ServerVersion => _client?.ServerVersion;
 
     /// <summary>Why the language server is not running, when it is not.</summary>

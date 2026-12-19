@@ -94,7 +94,7 @@ internal sealed class AgentView : DockPanel
     public Func<string>? Folder { get; set; }
 
     /// <summary>The file open in the editor, or null.</summary>
-    public Func<string?>? OpenFile { get; set; }
+    public Func<StudioEditorState?>? OpenFile { get; set; }
 
     public AgentSession? Session { get; private set; }
 
@@ -242,8 +242,9 @@ internal sealed class AgentView : DockPanel
         SetStatus("The agent is working… (Stop ends its turn)");
         try
         {
-            var files = _includeFile.IsChecked == true && OpenFile?.Invoke() is { } file ? new[] { file } : [];
-            string reason = await session.PromptAsync(text.Trim(), files);
+            var open = _includeFile.IsChecked == true ? OpenFile?.Invoke() : null;
+            string[] files = open?.Path is { } file ? [file] : [];
+            string reason = await session.PromptAsync(text.Trim(), files, open);
             SetStatus(reason switch
             {
                 "end_turn" => $"Connected to {session.AgentName}",
