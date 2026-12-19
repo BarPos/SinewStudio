@@ -18,6 +18,13 @@ internal sealed class SettingsWindow : Window
     public const string Agent = "AI agent";
     public const string Completion = "AI completion";
     public const string Updates = "Updates";
+    public const string Keyboard = "Keyboard";
+
+    /// <summary>Every command with Studio's own keys, before any keymap.</summary>
+    public Func<IReadOnlyList<Palette.StudioCommand>>? DefaultCommands { get; set; }
+
+    /// <summary>Raised when the keymap or a key was changed and saved.</summary>
+    public event Action? KeysChanged;
 
     /// <summary>Looks for a new version now, as Check now does.</summary>
     public Func<Task<Sinew.Studio.Updates.StudioRelease?>>? CheckForUpdates { get; set; }
@@ -52,7 +59,7 @@ internal sealed class SettingsWindow : Window
 
         _sections = new ListBox
         {
-            ItemsSource = new[] { General, Agent, Completion, Updates },
+            ItemsSource = new[] { General, Keyboard, Agent, Completion, Updates },
             SelectedItem = section,
             Width = 170,
             Margin = new Thickness(8),
@@ -88,11 +95,21 @@ internal sealed class SettingsWindow : Window
             _sections.SelectedItem = section;
         }
 
+        // The AI agent page reuses these controls; a page built before still holds them.
+        foreach (Control shared in new Control[] { _command, _connect, _agentStatus })
+        {
+            if (shared.Parent is Panel parent)
+            {
+                parent.Children.Remove(shared);
+            }
+        }
+
         _page.Content = section switch
         {
             Agent => AgentPage(),
             Completion => CompletionPage(),
             Updates => UpdatesPage(),
+            Keyboard => KeyboardPage(),
             _ => GeneralPage(),
         };
     }
@@ -354,6 +371,128 @@ internal sealed class SettingsWindow : Window
         }
 
         return panel;
+    }
+
+    /// <summary>The keys of the keyboard page, by command label, for the smoke test.</summary>
+    internal Dictionary<string, TextBox> KeyBoxes { get; } = new(StringComparer.Ordinal);
+
+    private Control KeyboardPage()
+    {
+        KeyBoxes.Clear();
+        var commands = DefaultCommands?.Invoke() ?? [];
+        var presets = new ComboBox { ItemsSource = Keymaps.Keymap.Presets, SelectedItem = Keymaps.Keymap.LoadPreset(), MinWidth = 200 };
+        var rows = new StackPanel { Spacing = 2 };
+        var clashes = new TextBlock { Classes = { "hint" }, TextWrapping = TextWrapping.Wrap, Foreground = Application.Current?.FindResource("StudioErrorBrush") as IBrush };
+
+        void Fill()
+        {
+            rows.Children.Clear();
+            KeyBoxes.Clear();
+            var own = Keymaps.Keymap.LoadOwn();
+            var applied = Keymaps.Keymap.Apply(commands, Keymaps.Keymap.LoadPreset(), own);
+            foreach (var command in applied.Where(c => !c.Title.StartsWith("Theme:", StringComparison.Ordinal)))
+            {
+                string label = command.Label;
+                var box = new TextBox
+                {
+                    Text = command.Shortcut?.Text ?? "",
+                    PlaceholderText = "press keys",
+                    IsReadOnly = true,
+                    Width = 170,
+                    Classes = { "mono" },
+                    FontSize = 12,
+                };
+                ToolTip.SetTip(box, "Click, then press the keys. Backspace or Delete leaves the command without a key.");
+                box.AddHandler(KeyDownEvent, (_, e) =>
+                {
+                    if (e.Key is Avalonia.Input.Key.Tab)
+                    {
+                        return;
+                    }
+
+                    e.Handled = true;
+                    if (e.Key is Avalonia.Input.Key.LeftCtrl or Avalonia.Input.Key.RightCtrl or Avalonia.Input.Key.LeftShift or Avalonia.Input.Key.RightShift
+                        or Avalonia.Input.Key.LeftAlt or Avalonia.Input.Key.RightAlt or Avalonia.Input.Key.LWin or Avalonia.Input.Key.RWin)
+                    {
+                        return;
+                    }
+
+                    var mods = e.KeyModifiers;
+                    string text = mods == Avalonia.Input.KeyModifiers.None && e.Key is Avalonia.Input.Key.Back or Avalonia.Input.Key.Delete
+                        ? ""
+                        : new Palette.Shortcut(e.Key,
+                            mods.HasFlag(Avalonia.Input.KeyModifiers.Control) || mods.HasFlag(Avalonia.Input.KeyModifiers.Meta),
+                            mods.HasFlag(Avalonia.Input.KeyModifiers.Shift),
+                            mods.HasFlag(Avalonia.Input.KeyModifiers.Alt)).Text;
+                    SetKey(label, text);
+                    Fill();
+                }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+                KeyBoxes[label] = box;
+                var reset = Ui.Flat("↺", "Back to the keymap's key");
+                reset.IsVisible = own.ContainsKey(label);
+                reset.Click += (_, _) =>
+                {
+                    var keys = Keymaps.Keymap.LoadOwn();
+                    keys.Remove(label);
+                    Keymaps.Keymap.SaveOwn(keys);
+                    KeysChanged?.Invoke();
+                    Fill();
+                };
+                var row = new DockPanel();
+                var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { box, reset } };
+                DockPanel.SetDock(right, Avalonia.Controls.Dock.Right);
+                row.Children.Add(right);
+                row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                rows.Children.Add(row);
+            }
+
+            var clash = Keymaps.Keymap.Clashes(applied).ToList();
+            clashes.Text = clash.Count == 0 ? "" : "These keys run more than one command: " + string.Join("; ", clash.Select(g => g.Key.Text + " (" + string.Join(", ", g.Select(c => c.Label)) + ")"));
+        }
+
+        presets.SelectionChanged += (_, _) =>
+        {
+            if (presets.SelectedItem is string preset && preset != Keymaps.Keymap.LoadPreset())
+            {
+                Keymaps.Keymap.SavePreset(preset);
+                KeysChanged?.Invoke();
+                Fill();
+            }
+        };
+        var resetAll = Ui.Flat("Use only the keymap's keys", "Forget every key you set yourself");
+        resetAll.Click += (_, _) =>
+        {
+            Keymaps.Keymap.SaveOwn(new Dictionary<string, string>());
+            KeysChanged?.Invoke();
+            Fill();
+        };
+        Fill();
+        return new StackPanel
+        {
+            Spacing = 10,
+            Children =
+            {
+                Heading("Keyboard"),
+                new TextBlock
+                {
+                    Text = "A keymap sets the keys for the commands: Studio's own, RStudio's or VS Code's. Below it, click a command's key and press the keys you want; a key you give one command is taken from any other. Ctrl means Cmd on macOS.",
+                    TextWrapping = TextWrapping.Wrap,
+                    Classes = { "hint" },
+                },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { new TextBlock { Text = "Keymap", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }, presets, resetAll } },
+                clashes,
+                rows,
+            },
+        };
+    }
+
+    /// <summary>Gives <paramref name="label"/> the key <paramref name="text"/> ("" for none) and saves it.</summary>
+    internal void SetKey(string label, string text)
+    {
+        var keys = Keymaps.Keymap.LoadOwn();
+        keys[label] = text;
+        Keymaps.Keymap.SaveOwn(keys);
+        KeysChanged?.Invoke();
     }
 
     private static TextBlock Heading(string text) => new() { Text = text, FontSize = 18, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) };

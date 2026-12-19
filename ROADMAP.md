@@ -29,7 +29,7 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [x] Auto-updater: a popup when a new version is out, with Update, Ignore (skip that version) and Disable automatic checks; Settings (Updates) and Help: Check for updates; the download is checked against the release's `SHA256SUMS`; the MSI or the Mac app is replaced and Studio starts again; a zip install opens the release page
 - [x] Project tree and tasks from `sinew.toml`: the Files pane, and a Tasks pane that runs the project, `sinew check` and each task, with Stop
 - [x] Test explorer for `sinew test`: run all or one, pass or fail per test with the reason, update a golden file
-- [ ] Keymaps
+- [x] Keymaps: Studio's own, RStudio's or VS Code's keys, and your own for any command, in Settings (Keyboard); comment lines, insert a pipe, clear the console and focus the editor got commands
 - [ ] Offline help
 - [ ] Gate: v1.0 on the GitHub release
 

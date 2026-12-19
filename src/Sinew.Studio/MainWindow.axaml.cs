@@ -264,6 +264,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         {
             NativeMenu.SetMenu(this, BuildMenu());
         }
+
         SetStatus("Ready");
         UpdateTitle();
         Opened += async (_, _) => await StartLanguageServerAsync();
@@ -574,7 +575,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         => !IsNotebookOpen && (_editor.IsKeyboardFocusWithin || !(_console.IsKeyboardFocusWithin || _agent.IsKeyboardFocusWithin || _notebook.IsKeyboardFocusWithin || Palette.IsKeyboardFocusWithin));
 
     /// <summary>Every command, for the palette, the shortcuts and the macOS menu.</summary>
-    internal IReadOnlyList<Palette.StudioCommand> Commands { get; }
+    internal IReadOnlyList<Palette.StudioCommand> Commands { get; private set; }
 
     private DateTime _lastRun;
 
@@ -615,6 +616,11 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("View", "Reset layout", null, Sync(ResetLayout)),
             Command("View", "Show the agent", null, Sync(ShowAgentPane)),
             Command("View", "Focus the console", null, Sync(_console.FocusInput)),
+            Command("View", "Focus the editor", null, Sync(FocusEditor)),
+            Command("Console", "Clear the console", null, Sync(_console.Clear)),
+            Command("Edit", "Comment or uncomment lines", null, Sync(ToggleComment)),
+            Command("Edit", "Insert a pipe ( | )", null, Sync(InsertPipe)),
+            Command("Preferences", "Keyboard shortcuts", null, Sync(() => OpenSettings(SettingsWindow.Keyboard))),
             Command("Preferences", "Settings", new(Key.OemComma, Command: true), Sync(() => OpenSettings(SettingsWindow.General))),
             Command("Help", "Check for updates…", null, async () => await CheckForUpdatesAsync(automatic: false)),
             Command("Preferences", "AI agent settings", null, Sync(() => OpenSettings(SettingsWindow.Agent))),
@@ -626,7 +632,76 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             list.Add(Command("Preferences", $"Theme: {theme.Label}", null, Sync(() => StudioSettings.ApplyTheme(theme.Id))));
         }
 
-        return list;
+        _defaultCommands = list;
+        return Keymaps.Keymap.Apply(list, Keymaps.Keymap.LoadPreset(), Keymaps.Keymap.LoadOwn());
+    }
+
+    private IReadOnlyList<Palette.StudioCommand> _defaultCommands = [];
+
+    /// <summary>Every command with Studio's own keys, before the keymap; Settings shows what a preset changes.</summary>
+    internal IReadOnlyList<Palette.StudioCommand> DefaultCommands => _defaultCommands;
+
+    /// <summary>Takes the keymap from settings again, after Settings changed it.</summary>
+    internal void ReloadKeys()
+    {
+        Commands = Keymaps.Keymap.Apply(_defaultCommands, Keymaps.Keymap.LoadPreset(), Keymaps.Keymap.LoadOwn());
+
+        // macOS cannot swap the window's menu for a new one ("The menu being updated does not match"), so the
+        // items it already has only get their new keys.
+        foreach (var command in Commands)
+        {
+            if (_menuItems.TryGetValue((command.Category, command.Title), out var item))
+            {
+                item.Gesture = command.Shortcut?.Gesture;
+            }
+        }
+    }
+
+    private void FocusEditor()
+    {
+        if (IsNotebookOpen)
+        {
+            _notebook.Focus();
+        }
+        else
+        {
+            _editor.Focus();
+        }
+    }
+
+    /// <summary>Puts # before the selected lines (or the caret's line), or takes it away when they all have it.</summary>
+    private void ToggleComment()
+    {
+        if (IsNotebookOpen)
+        {
+            return;
+        }
+
+        var document = _editor.Document;
+        int start = document.GetLineByOffset(_editor.SelectionLength > 0 ? _editor.SelectionStart : _editor.CaretOffset).LineNumber;
+        int endOffset = _editor.SelectionLength > 0 ? _editor.SelectionStart + _editor.SelectionLength : _editor.CaretOffset;
+        var endLine = document.GetLineByOffset(endOffset);
+        // A selection that ends at the start of a line does not take that line in.
+        int end = endLine.LineNumber > start && endOffset == endLine.Offset && _editor.SelectionLength > 0 ? endLine.LineNumber - 1 : endLine.LineNumber;
+        var lines = Enumerable.Range(start, end - start + 1).Select(document.GetLineByNumber).ToList();
+        var texts = lines.Select(l => document.GetText(l)).ToList();
+        string newText = string.Join("\n", Sinew.Studio.Editor.Comments.Toggle(texts));
+        int from = lines[0].Offset, to = lines[^1].EndOffset;
+        document.Replace(from, to - from, newText);
+        _editor.Select(from, newText.Length);
+    }
+
+    private void InsertPipe()
+    {
+        if (IsNotebookOpen)
+        {
+            return;
+        }
+
+        int at = _editor.SelectionLength > 0 ? _editor.SelectionStart : _editor.CaretOffset;
+        _editor.Document.Replace(at, _editor.SelectionLength, " | ");
+        _editor.CaretOffset = at + 3;
+        _editor.Focus();
     }
 
     // A shortcut can reach Studio twice on macOS (the menu and the key event); one run is meant.
@@ -666,6 +741,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     /// <summary>Opens the palette on the commands (Ctrl+Shift+P).</summary>
     internal void ShowCommandPalette() => Palette.ShowCommands(Commands);
 
+    private readonly Dictionary<(string Category, string Title), NativeMenuItem> _menuItems = new();
+
     /// <summary>The macOS menu bar: the same commands, so Cmd shortcuts reach Studio through the system.</summary>
     private NativeMenu BuildMenu()
     {
@@ -680,6 +757,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
                 {
                     item.Gesture = shortcut.Gesture;
                 }
+
+                _menuItems[(command.Category, command.Title)] = item;
 
                 item.Click += async (_, _) => await command.Run();
                 items.Items.Add(item);
@@ -1770,6 +1849,9 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         var settings = _settings = new SettingsWindow(_agent, section);
         settings.CompletionChanged += CompletionSettingsChanged;
         settings.CheckForUpdates = () => CheckForUpdatesAsync(automatic: false);
+        settings.DefaultCommands = () => _defaultCommands;
+        settings.KeysChanged += ReloadKeys;
+        settings.ShowSection(section);
         settings.TryCompletion = async chosen =>
         {
             var (provider, _) = MakeCompletionSource(chosen);
