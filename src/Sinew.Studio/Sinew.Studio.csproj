@@ -5,6 +5,8 @@
     <AssemblyName>sinew-studio</AssemblyName>
     <RootNamespace>Sinew.Studio</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The program's icon in Explorer and the taskbar on Windows; packaging/ also has it for macOS and the window. -->
+    <ApplicationIcon>../../packaging/sinew-studio.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
 
     <!--
@@ -38,6 +40,7 @@
   <ItemGroup>
     <!-- A copy of editors/vscode/syntaxes/sinew.tmLanguage.json from BarPos/Sinew. -->
     <EmbeddedResource Include="Editor/Grammars/sinew.tmLanguage.json" LogicalName="sinew.tmLanguage.json" />
+    <AvaloniaResource Include="../../packaging/icon.png" Link="Assets/icon.png" />
   </ItemGroup>
 
   <!--

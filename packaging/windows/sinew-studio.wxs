@@ -1,0 +1,67 @@
+<!--
+  The Windows installer: a per-machine MSI that puts Sinew Studio in Program Files, adds it to the Start menu and
+  opens .snw and .snwnb files with it. make-msi.ps1 builds it with the WiX Toolset, passing the version, the folder
+  dotnet publish wrote and the list of its files (files.wxs, made from that folder).
+  The UpgradeCode never changes: a newer MSI replaces an older one in place.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="Sinew Studio"
+      Manufacturer="BarPos"
+      Version="$(var.ProductVersion)"
+      UpgradeCode="5A238952-C1C9-4C6F-9111-260093A0D344"
+      Scope="perMachine"
+      Language="1033">
+    <SummaryInformation Description="Sinew Studio $(var.DisplayVersion)" />
+
+    <MajorUpgrade
+        AllowSameVersionUpgrades="yes"
+        DowngradeErrorMessage="A newer version of Sinew Studio is already installed. Uninstall it first to install this one." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="SinewStudio.ico" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="SinewStudio.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/BarPos/SinewStudio" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/BarPos/SinewStudio/issues" />
+    <Property Id="ARPCOMMENTS" Value="An editor for Sinew scripts and notebooks" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Sinew Studio" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Sinew Studio" Level="1">
+      <ComponentGroupRef Id="StudioFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="FileTypes" />
+    </Feature>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="9603B85E-7E15-4535-8115-D757EE8AFCF7">
+        <Shortcut
+            Id="StudioShortcut"
+            Name="Sinew Studio"
+            Description="Write and run Sinew scripts and notebooks"
+            Target="[INSTALLFOLDER]sinew-studio.exe"
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="SinewStudio.ico" />
+        <RegistryValue Root="HKMU" Key="Software\BarPos\Sinew Studio" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="FileTypes" Guid="7F5451E0-A29F-4745-9288-B0E767AF865A">
+        <RegistryValue Root="HKMU" Key="Software\BarPos\Sinew Studio" Name="FileTypes" Type="integer" Value="1" KeyPath="yes" />
+        <ProgId Id="SinewStudio.Script" Description="Sinew script" Icon="SinewStudioExe" IconIndex="0">
+          <Extension Id="snw" ContentType="text/plain">
+            <Verb Id="open" Command="Open with Sinew Studio" TargetFile="SinewStudioExe" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+        <ProgId Id="SinewStudio.Notebook" Description="Sinew notebook" Icon="SinewStudioExe" IconIndex="0">
+          <Extension Id="snwnb" ContentType="text/markdown">
+            <Verb Id="open" Command="Open with Sinew Studio" TargetFile="SinewStudioExe" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+      </Component>
+    </DirectoryRef>
+  </Package>
+</Wix>

@@ -1,7 +1,8 @@
 name: CI
 
 # Builds and tests every pull request and every push to main on the six platforms Sinew ships for, then publishes
-# Studio with Native AOT on each and runs the smoke test in a real window. Never releases.
+# Studio with Native AOT on each and runs the smoke test in a real window. On macOS and Windows it also builds the
+# disk image and the MSI, installs Studio from them and runs the smoke test again from the installed app. Never releases.
 
 on:
   push:
@@ -78,8 +79,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xauth libwebkit2gtk-4.1-0
 
+      - name: Version
+        shell: bash
+        run: |
+          # As a release numbers it (year.month.day.build), so the installers are tested with a real version.
+          echo "STUDIO_VERSION=$(date -u +%Y.%-m.%-d).$(( ${{ github.run_number }} % 1000 ))" >> "$GITHUB_ENV"
+
       - name: Publish
-        run: dotnet publish src/Sinew.Studio --configuration Release --runtime ${{ matrix.rid }} --output publish
+        shell: bash
+        run: dotnet publish src/Sinew.Studio --configuration Release --runtime ${{ matrix.rid }} --output publish -p:StudioNumericVersion=$STUDIO_VERSION
 
       - name: Size
         shell: bash
@@ -103,6 +111,43 @@ jobs:
           fi
           test "${PIPESTATUS[0]}" = "0"
           grep -q '^smoke test passed' smoke.txt
+
+      # The installers people download: built, installed as a person would, run, and on Windows uninstalled again.
+      - name: Disk image (macOS)
+        if: runner.os == 'macOS'
+        run: packaging/macos/make-dmg.sh publish "$STUDIO_VERSION" "sinew-studio-$STUDIO_VERSION-${{ matrix.rid }}.dmg"
+
+      - name: Install from the disk image and test (macOS)
+        if: runner.os == 'macOS'
+        run: packaging/macos/test-dmg.sh "sinew-studio-$STUDIO_VERSION-${{ matrix.rid }}.dmg" "$STUDIO_VERSION"
+
+      - name: MSI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: packaging/windows/make-msi.ps1 -Publish publish -Version $env:STUDIO_VERSION -Arch ('${{ matrix.rid }}'.Split('-')[1]) -Out "sinew-studio-$($env:STUDIO_VERSION)-${{ matrix.rid }}.msi"
+
+      - name: Install from the MSI and test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: packaging/windows/test-msi.ps1 -Msi "sinew-studio-$($env:STUDIO_VERSION)-${{ matrix.rid }}.msi" -Version $env:STUDIO_VERSION
+
+      - name: Keep the installer
+        if: runner.os != 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-${{ matrix.rid }}
+          path: |
+            sinew-studio-*.dmg
+            sinew-studio-*.msi
+          if-no-files-found: ignore
+
+      - name: Keep the installer logs
+        if: failure() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: msi-logs-${{ matrix.rid }}
+          path: msi-logs/
+          if-no-files-found: ignore
 
       - name: Keep the screenshot
         if: always()
