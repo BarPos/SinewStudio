@@ -16,6 +16,8 @@ Download Studio from the [releases](https://github.com/BarPos/SinewStudio/releas
 - Errors and warnings underlined as you type, completion, hover and Format (**Shift+Alt+F**), from `sinew lsp`, the language server the VS Code extension uses. The status bar counts the problems.
 - **Ctrl+N** starts a new file, **Ctrl+O** opens a `.snw` file, **Ctrl+S** saves it (formatted), **Ctrl+Shift+S** saves it under another name.
 - **Folder** (**Ctrl+Shift+O**) opens a folder as the project. The Files pane lists it; a double click opens a script or notebook. When a file changes on disk, the editor shows the change at once (Ctrl+Z undoes it); with unsaved changes it asks first.
+- The Tasks pane shows the project from its `sinew.toml`: **Run the project** (`sinew run`), **Check** (`sinew check`) and a **Run** button for every task in `[tasks]`, with the output underneath and **Stop**.
+- The Tests pane lists the `.snw` and `.snwnb` files under `tests/` and runs them with `sinew test`: **Run all**, **Run** for the selected test, and **Update** to write its golden `.out` file from what it prints now. Each test shows a tick or a cross; a failed one shows why underneath, and a double click opens it. **Run all tests** is also in the command palette.
 - **Ctrl+P** (**Cmd+P**) jumps to any file in the project by typing part of its name; **Ctrl+Shift+P** opens the command palette with every command and its shortcut. On macOS the same commands are in the menu bar.
 - **Settings** (**Ctrl+,**) chooses the theme (Light, Paper, Dark, Midnight, Plum, Ember, High contrast, or following the system), the AI agent and AI completion.
 - A console session that keeps its bindings between runs, like the Sinew REPL.

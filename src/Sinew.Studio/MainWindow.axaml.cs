@@ -58,6 +58,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly DispatcherTimer _notebookCheck;
     private readonly AgentView _agent;
     private readonly ProjectView _files;
+    private readonly TasksView _tasks;
+    private readonly TestsView _tests;
     private readonly ContentControl _editorContent = new();
     private readonly Border _diskBar;
     private readonly TextBlock _diskText;
@@ -171,6 +173,11 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _files = new ProjectView();
         _files.FileOpened += async path => await OpenFromFilesAsync(path);
         _files.OpenFolderRequested += async () => await OpenFolderAsync();
+        _tasks = new TasksView();
+        _tasks.RunStarted += () => ShowTool("Tasks");
+        _tests = new TestsView();
+        _tests.FileOpened += async path => await OpenFromFilesAsync(path);
+        _tests.RunStarted += () => ShowTool("Tests");
 
         // A bar over the editor for when the open file changes on disk while it has unsaved changes.
         _diskText = new TextBlock { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
@@ -254,7 +261,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         SetStatus("Ready");
         UpdateTitle();
         Opened += async (_, _) => await StartLanguageServerAsync();
-        _files.Show(_project);
+        ShowProject();
         Watch();
     }
 
@@ -285,6 +292,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private async Task CleanUp()
     {
         _diskTimer.Stop();
+        _tasks.Stop();
+        _tests.Stop();
         _notebookCheck.Stop();
         _watcher?.Dispose();
         _watcher = null;
@@ -581,6 +590,10 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("View", "Show Reports", null, Sync(ShowReportsPane)),
             Command("View", "Show Environment", null, Sync(() => ShowTool("Environment"))),
             Command("View", "Show Files", null, Sync(() => ShowTool("Project"))),
+            Command("View", "Show Tasks", null, Sync(() => ShowTool("Tasks"))),
+            Command("View", "Show Tests", null, Sync(() => ShowTool("Tests"))),
+            Command("Run", "Run all tests", null, async () => await _tests.RunAsync()),
+            Command("Run", "Run the project", null, async () => await _tasks.RunAsync(["run"], "Run the project")),
             Command("View", "Show the console", null, Sync(() => ShowTool("Console"))),
             Command("View", "Reset layout", null, Sync(ResetLayout)),
             Command("View", "Show the agent", null, Sync(ShowAgentPane)),
@@ -711,12 +724,14 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         };
 
         var projectTool = MakeTool("Project", "Files", _files, "ProjectDock");
+        var tasksTool = MakeTool("Tasks", "Tasks", _tasks, "ProjectDock");
+        var testsTool = MakeTool("Tests", "Tests", _tests, "ProjectDock");
         var projectDock = new ToolDock
         {
             Id = "ProjectDock",
             Alignment = Alignment.Left,
             Proportion = 0.16,
-            VisibleDockables = factory.CreateList<IDockable>(projectTool),
+            VisibleDockables = factory.CreateList<IDockable>(projectTool, tasksTool, testsTool),
             ActiveDockable = projectTool,
         };
 
@@ -1165,11 +1180,24 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     internal ProjectView FilesPane => _files;
 
+    internal TasksView TasksPane => _tasks;
+
+    internal TestsView TestsPane => _tests;
+
+    /// <summary>Shows the project folder in the Files, Tasks and Tests panes.</summary>
+    private void ShowProject()
+    {
+        _files.Show(_project);
+        var project = Projects.SinewProject.Load(_project);
+        _tasks.Show(project);
+        _tests.Show(project);
+    }
+
     /// <summary>Makes <paramref name="folder"/> the project: the Files pane lists it, and the agent may change files in it.</summary>
     internal void OpenFolder(string folder)
     {
         _project = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        _files.Show(_project);
+        ShowProject();
         Watch();
         SetStatus($"Opened the folder {_project}" + (_agent.Session is null ? "" : "; reconnect the agent to work there"));
     }
@@ -1246,7 +1274,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     {
         if (_project is not null)
         {
-            _files.Show(_project);
+            ShowProject();
         }
 
         await ReloadFromDiskAsync(force: false);
