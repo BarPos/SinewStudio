@@ -382,6 +382,34 @@ internal static class SmokeTest
                 window.ReloadKeys();
             }
 
+            // Offline help: the reference comes from the bundled sinew, and looking a verb up opens its section.
+            if (Lsp.SinewLocator.Find() is null)
+            {
+                Console.WriteLine("info  help: sinew was not found next to Studio or on the PATH");
+            }
+            else
+            {
+                var docs = await window.HelpPane.LoadAsync();
+                Check("help reads the Sinew reference", docs is { Pages.Count: >= 10 } && docs.Find("verbs") is not null && docs.Find("language") is not null,
+                    docs is null ? window.HelpPane.Problem ?? "" : $"{docs.Pages.Count} pages from sinew {docs.Version}");
+                bool found = await window.HelpPane.LookUpAsync("summarize");
+                Check("help looks up a verb", found && window.HelpPane.Page?.Name == "verbs", window.HelpPane.Page?.Name ?? "no page");
+                window.HelpPane.ShowSearch("read csv");
+                Check("help search", window.HelpPane.Hits.Count > 0 && window.HelpPane.Hits.Any(h => h.Page.Name == "readers"), string.Join(", ", window.HelpPane.Hits.Take(5).Select(h => h.Page.Name)));
+                window.HelpPane.Follow("readers.md#csv-files");
+                Check("help follows a link to another page", window.HelpPane.Page?.Name == "readers", window.HelpPane.Page?.Name ?? "no page");
+                if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } helpShot)
+                {
+                    window.ShowTool("Help");
+                    await window.HelpPane.LookUpAsync("summarize");
+                    await Task.Delay(400);
+                    Check("help scrolls to the looked-up heading", window.HelpPane.ScrollOffset > 100, $"offset {window.HelpPane.ScrollOffset:0}");
+                    SaveScreenshot(window, Path.ChangeExtension(helpShot, null) + "-help.png");
+                }
+
+                window.ShowTool("Plots");
+            }
+
             // Settings: the AI agent section, as the Agent pane's button opens it.
             var settingsWindow = window.OpenSettings(Views.SettingsWindow.Agent);
             Check("settings window", settingsWindow.IsVisible && settingsWindow.Section == Views.SettingsWindow.Agent && settingsWindow.Command.Length > 0, settingsWindow.Section);

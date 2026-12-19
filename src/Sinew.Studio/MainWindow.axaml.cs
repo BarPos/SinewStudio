@@ -43,6 +43,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly EditorTheme _editorTheme;
     private readonly ConsoleView _console;
     private readonly PlotsView _plots;
+    private readonly HelpView _help;
     private readonly ReportsView _reports;
     private readonly EnvironmentView _environment;
     private readonly Factory _factory;
@@ -154,6 +155,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _console.Submitted += async (_, code) => await RunAsync(code);
         _session.OutputWritten += _console.WriteOutput;
         _plots = new PlotsView();
+        _help = new HelpView();
+        _help.RunRequested += async code => await RunAsync(code);
         // Charts drawn by show go to Plots as the run reaches them; the run's own value follows when it ends.
         _session.PictureShown += png => Dispatcher.UIThread.Post(() =>
         {
@@ -623,6 +626,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("Preferences", "Keyboard shortcuts", null, Sync(() => OpenSettings(SettingsWindow.Keyboard))),
             Command("Preferences", "Settings", new(Key.OemComma, Command: true), Sync(() => OpenSettings(SettingsWindow.General))),
             Command("Help", "Check for updates…", null, async () => await CheckForUpdatesAsync(automatic: false)),
+            Command("Help", "Show the Sinew reference", null, ShowHelpAsync),
+            Command("Help", "Look up the word at the cursor", new(Key.F1), LookUpAsync),
             Command("Preferences", "AI agent settings", null, Sync(() => OpenSettings(SettingsWindow.Agent))),
             Command("Preferences", "AI completion settings", null, Sync(() => OpenSettings(SettingsWindow.Completion))),
         };
@@ -637,6 +642,36 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     }
 
     private IReadOnlyList<Palette.StudioCommand> _defaultCommands = [];
+
+    internal HelpView HelpPane => _help;
+
+    private async Task ShowHelpAsync()
+    {
+        ShowTool("Help");
+        await _help.LoadAsync();
+    }
+
+    /// <summary>Shows the reference for the name at the cursor (F1): a verb's or function's own section when it has one.</summary>
+    internal async Task LookUpAsync()
+    {
+        ShowTool("Help");
+        string word = IsNotebookOpen ? "" : Sinew.Studio.Editor.Words.At(_editor.Text, _editor.SelectionLength > 0 ? _editor.SelectionStart : _editor.CaretOffset);
+        if (_editor.SelectionLength is > 0 and < 60)
+        {
+            word = _editor.SelectedText.Trim();
+        }
+
+        if (word.Length == 0)
+        {
+            await _help.LoadAsync();
+            return;
+        }
+
+        if (!await _help.LookUpAsync(word))
+        {
+            SetStatus($"Nothing in the Sinew reference about {word}");
+        }
+    }
 
     /// <summary>Every command with Studio's own keys, before the keymap; Settings shows what a preset changes.</summary>
     internal IReadOnlyList<Palette.StudioCommand> DefaultCommands => _defaultCommands;
@@ -845,12 +880,13 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
         var plotsTool = MakeTool("Plots", "Plots", _plots, "OutputDock");
         var reportsTool = MakeTool("Reports", "Reports", _reports, "OutputDock");
+        var helpTool = MakeTool("Help", "Help", _help, "OutputDock");
         var outputDock = new ToolDock
         {
             Id = "OutputDock",
             Alignment = Alignment.Right,
             Proportion = 0.6,
-            VisibleDockables = factory.CreateList<IDockable>(plotsTool, reportsTool),
+            VisibleDockables = factory.CreateList<IDockable>(plotsTool, reportsTool, helpTool),
             ActiveDockable = plotsTool,
         };
 
