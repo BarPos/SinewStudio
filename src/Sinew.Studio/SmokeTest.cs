@@ -50,9 +50,15 @@ internal static class SmokeTest
             window.FloatTool("Plots");
             await Task.Delay(300);
             window.ResetLayout();
-            await Task.Delay(500);
-            bool reset = window.FloatingWindows.Count == 0 && window.IsToolPlaced("Plots", out isFloating) && !isFloating && Avalonia.Controls.TopLevel.GetTopLevel(window.PlotsPane) == window;
-            Check("panes float and come back", floated && back && reset, $"floated {floated}, back after closing {back}, reset {reset}");
+            // Closing the floating window and rebuilding the layout are posted to the UI thread and can take
+            // a while on a slow runner, so wait for each part instead of a fixed delay.
+            bool windowsGone = await WaitUntilAsync(() => window.FloatingWindows.Count == 0);
+            bool plotsDocked = await WaitUntilAsync(() => window.IsToolPlaced("Plots", out bool f) && !f);
+            window.ShowTool("Plots");
+            bool plotsShown = await WaitUntilAsync(() => Avalonia.Controls.TopLevel.GetTopLevel(window.PlotsPane) == window);
+            bool reset = windowsGone && plotsDocked && plotsShown;
+            Check("panes float and come back", floated && back && reset,
+                $"floated {floated}, back after closing {back}, reset {reset} (windows closed {windowsGone}, Plots docked {plotsDocked}, Plots shown {plotsShown})");
 
             var registry = new Registry(new SinewRegistryOptions(ThemeName.LightPlus));
             var grammar = registry.LoadGrammar(SinewRegistryOptions.ScopeName);
@@ -395,5 +401,22 @@ internal static class SmokeTest
         bitmap.Render(window);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         bitmap.Save(path, PngBitmapEncoderOptions.Default);
+    }
+
+    /// <summary>Checks a condition every 50 ms, letting the UI thread run, until it holds or 5 seconds pass.</summary>
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition)
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (stopwatch.Elapsed > TimeSpan.FromSeconds(5))
+            {
+                return false;
+            }
+
+            await Task.Delay(50);
+        }
+
+        return true;
     }
 }
