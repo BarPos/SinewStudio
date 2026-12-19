@@ -51,10 +51,16 @@ Assert ($entry.Publisher -eq 'BarPos') 'its publisher is BarPos'
 $versionText = & $exe --version | Out-String
 Assert ($versionText -match [regex]::Escape("Sinew Studio $Version")) "the installed program is version $Version"
 
+function Get-Contents { @(Get-ChildItem $folder -Recurse -Force | ForEach-Object { $_.FullName.Substring($folder.Length + 1) } | Sort-Object) }
+$installed = Get-Contents
+
 Write-Host 'Smoke test from the installed program'
 $smoke = & $exe --smoke-test | Tee-Object -Variable lines | Out-String
 Write-Host $smoke
 Assert ($LASTEXITCODE -eq 0 -and $smoke -match '(?m)^smoke test passed') 'the installed program passes the smoke test'
+# A person without administrator rights cannot write to Program Files, so the program must not either.
+$written = @(Get-Contents | Where-Object { $_ -notin $installed })
+Assert ($written.Count -eq 0) "the program wrote nothing into its folder ($($written -join ', '))"
 
 Write-Host 'Installing the same MSI again over itself'
 Invoke-Msiexec @('/i', "`"$msiPath`"", '/qn', '/norestart', '/l*v', "`"$logs\reinstall.log`"") 'reinstall'
@@ -64,7 +70,8 @@ Assert ($entries.Count -eq 1) 'Installed apps lists Sinew Studio once'
 
 Write-Host 'Uninstalling'
 Invoke-Msiexec @('/x', "`"$msiPath`"", '/qn', '/norestart', '/l*v', "`"$logs\uninstall.log`"") 'uninstall'
-Assert (-not (Test-Path $folder)) "$folder is gone"
+$left = if (Test-Path $folder) { Get-Contents } else { @() }
+Assert (-not (Test-Path $folder)) "$folder is gone (left: $($left -join ', '))"
 Assert (-not (Test-Path $shortcut)) 'the Start menu shortcut is gone'
 Assert (-not (Test-Path 'Registry::HKEY_CLASSES_ROOT\SinewStudio.Script')) 'the file types are gone'
 Write-Host 'The MSI installs, runs, reinstalls and uninstalls cleanly'

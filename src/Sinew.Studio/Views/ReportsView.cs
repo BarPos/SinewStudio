@@ -94,6 +94,7 @@ internal sealed class ReportsView : Border
         try
         {
             _webView = new NativeWebView { AdapterPreference = preference };
+            _webView.EnvironmentRequested += (_, e) => UseOwnDataFolder(e);
             _webView.AdapterCreated += (_, _) =>
             {
                 WebViewCreated = true;
@@ -192,4 +193,19 @@ internal sealed class ReportsView : Border
             return null;
         }
     }
+
+    /// <summary>
+    /// WebView2 keeps its profile next to the program unless told otherwise, which fails for a person without write
+    /// access to Program Files and leaves a folder behind after uninstalling. Studio keeps it in its own app data.
+    /// </summary>
+    internal static void UseOwnDataFolder(WebViewEnvironmentRequestedEventArgs e)
+    {
+        if (e is WindowsWebView2EnvironmentRequestedEventArgs webView2)
+        {
+            webView2.UserDataFolder = WebViewDataFolder;
+        }
+    }
+
+    internal static string WebViewDataFolder => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SinewStudio", "WebView2");
 }
