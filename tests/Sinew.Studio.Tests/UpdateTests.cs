@@ -54,7 +54,7 @@ public sealed class UpdateTests
         Assert.EndsWith("osx-arm64.dmg", new Installation(InstallKind.MacApp, "/Applications/Sinew Studio.app/Contents/MacOS", "arm64").AssetIn(release)!.Name, StringComparison.Ordinal);
         Assert.Null(new Installation(InstallKind.MacApp, "/x", "x64").AssetIn(release));
         Assert.Null(new Installation(InstallKind.Portable, "/x", "x64").AssetIn(release));
-        Assert.Equal("/Applications/Sinew Studio.app", new Installation(InstallKind.MacApp, "/Applications/Sinew Studio.app/Contents/MacOS", "arm64").AppBundle);
+        Assert.Equal("/Applications/Sinew Studio.app", new Installation(InstallKind.MacApp, "/Applications/Sinew Studio.app/Contents/MacOS", "arm64").AppBundle.Replace('\\', '/'));
     }
 
     [Fact]

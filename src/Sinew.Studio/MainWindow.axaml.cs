@@ -1485,7 +1485,6 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     /// <summary>The status line's text, for the smoke test.</summary>
     internal string StatusLine => $"{StatusText.Text}  ·  {ProblemsText.Text}  ·  {VersionText.Text}";
 
-    /// <summary>Opens the Settings window at <paramref name="section"/>, or brings the open one forward.</summary>
     /// <summary>Where Studio looks for new versions; the smoke test points it at a server of its own.</summary>
     internal Updates.Updater Updater { get; set; } = Updates.Updater.Default;
 
@@ -1585,6 +1584,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _ = popup.ShowDialog(this);
     }
 
+    /// <summary>Opens the Settings window at <paramref name="section"/>, or brings the open one forward.</summary>
     internal SettingsWindow OpenSettings(string section)
     {
         if (_settings is { } open)
