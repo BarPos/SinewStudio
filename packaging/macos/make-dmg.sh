@@ -46,6 +46,19 @@ codesign --verify --deep --strict --verbose=2 "$app"
 
 ln -s /Applications "$root/Applications"
 rm -f "$out"
-hdiutil create -volname "Sinew Studio" -srcfolder "$root" -fs HFS+ -format UDZO -ov "$out"
+# On GitHub's macOS runners hdiutil sometimes fails with "Resource busy" while a background scan holds the new
+# disk image (actions/runner-images#7522). That is not a problem with the image, so try again a few times.
+for attempt in 1 2 3 4 5; do
+  if hdiutil create -volname "Sinew Studio" -srcfolder "$root" -fs HFS+ -format UDZO -ov "$out"; then
+    break
+  fi
+  if [ "$attempt" = 5 ]; then
+    echo "error: hdiutil create failed 5 times" >&2
+    exit 1
+  fi
+  echo "hdiutil create failed (attempt $attempt), trying again in $((attempt * 10)) s" >&2
+  rm -f "$out"
+  sleep $((attempt * 10))
+done
 hdiutil verify "$out"
 echo "Built $out"
