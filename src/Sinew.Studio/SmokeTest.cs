@@ -144,6 +144,22 @@ internal static class SmokeTest
             added.SetSource("nb | where b > 3 | count");
             await window.RunCellAsync(added);
             Check("notebook new cell", added.Outcome?.Display?.Trim() == "2", added.Outcome?.Error ?? added.Outcome?.Display ?? "");
+            if (window.Language.IsConnected)
+            {
+                // The whole notebook goes to sinew lsp; its problems come back in file lines and land in the right cell.
+                var broken = notebook.AddCell(new Notebooks.NotebookCellText(true, ""), focus: false);
+                broken.SetSource("total = nb_missing + 1");
+                for (int i = 0; i < 100 && !broken.Problems.Any(d => d.IsError); i++)
+                {
+                    await Task.Delay(100);
+                }
+
+                var problem = broken.Problems.FirstOrDefault(d => d.IsError);
+                bool onName = problem is not null && broken.Source.Substring(problem.Start, Math.Min(problem.Length, broken.Source.Length - problem.Start)).Contains("nb_missing", StringComparison.Ordinal);
+                Check("notebook cells get errors as you type", onName && cells.All(c => c.Problems.Count == 0), problem?.Message ?? "none");
+                notebook.Remove(broken);
+            }
+
             await window.SaveFileAsync(notebookFile);
             string savedNotebook = await File.ReadAllTextAsync(notebookFile);
             Check("notebook saved", savedNotebook.StartsWith("---\ntitle: Points\n---\n", StringComparison.Ordinal) && savedNotebook.Contains("```sinew load\n", StringComparison.Ordinal) && savedNotebook.Contains("nb | where b > 3 | count\n```", StringComparison.Ordinal), savedNotebook.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));

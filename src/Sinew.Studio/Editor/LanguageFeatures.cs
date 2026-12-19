@@ -21,6 +21,9 @@ internal sealed class LanguageFeatures : IAsyncDisposable
     private CompletionWindow? _completion;
     private string _uri;
     private int _completionRequest;
+    private string? _notebookUri;
+    private Func<string>? _notebookText;
+    private bool _notebookOpen;
 
     public LanguageFeatures(TextEditor editor, string uri)
     {
@@ -38,6 +41,9 @@ internal sealed class LanguageFeatures : IAsyncDisposable
         _editor.TextArea.TextView.PointerHoverStopped += (_, _) => ToolTip.SetIsOpen(_editor, false);
         _editor.AddHandler(InputElement.KeyDownEvent, OnKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
+
+    /// <summary>Raised on the UI thread with the problems in the open notebook, in the notebook file's lines.</summary>
+    public event Action<IReadOnlyList<LspDiagnostic>>? NotebookDiagnostics;
 
     /// <summary>Raised on the UI thread when the problems in the file change.</summary>
     public event Action? DiagnosticsChanged;
@@ -66,6 +72,7 @@ internal sealed class LanguageFeatures : IAsyncDisposable
             _client = await LanguageClient.StartAsync(sinew, rootPath);
             _client.DiagnosticsPublished += OnDiagnostics;
             await _client.OpenAsync(_uri, _editor.Text);
+            await OpenNotebookOnServerAsync();
             Status = $"sinew lsp {_client.ServerVersion}";
         }
         catch (Exception ex) when (ex is IOException or LspException or System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -87,6 +94,48 @@ internal sealed class LanguageFeatures : IAsyncDisposable
                 await client.CloseAsync(old);
                 await client.OpenAsync(uri, _editor.Text);
             });
+        }
+    }
+
+    /// <summary>
+    /// Checks the notebook at <paramref name="uri"/> as you type. The server reads a <c>.snwnb</c> notebook's code cells
+    /// as one program and reports problems in the notebook file's own lines.
+    /// </summary>
+    public async Task OpenNotebookAsync(string uri, Func<string> text)
+    {
+        await CloseNotebookAsync();
+        _notebookUri = uri;
+        _notebookText = text;
+        await OpenNotebookOnServerAsync();
+    }
+
+    /// <summary>Sends the notebook's latest text.</summary>
+    public async Task NotebookChangedAsync()
+    {
+        if (_notebookOpen && _notebookUri is { } uri && _notebookText is { } text && _client is { IsRunning: true } client)
+        {
+            await Quietly(() => client.ChangeAsync(uri, text()));
+        }
+    }
+
+    public async Task CloseNotebookAsync()
+    {
+        if (_notebookOpen && _notebookUri is { } uri && _client is { IsRunning: true } client)
+        {
+            await Quietly(() => client.CloseAsync(uri));
+        }
+
+        _notebookOpen = false;
+        _notebookUri = null;
+        _notebookText = null;
+    }
+
+    private async Task OpenNotebookOnServerAsync()
+    {
+        if (!_notebookOpen && _notebookUri is { } uri && _notebookText is { } text && _client is { IsRunning: true } client)
+        {
+            _notebookOpen = true;
+            await Quietly(() => client.OpenAsync(uri, text()));
         }
     }
 
@@ -155,6 +204,18 @@ internal sealed class LanguageFeatures : IAsyncDisposable
 
     private void OnDiagnostics(string uri, IReadOnlyList<LspDiagnostic> diagnostics)
     {
+        if (uri == _notebookUri)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (uri == _notebookUri)
+                {
+                    NotebookDiagnostics?.Invoke(diagnostics);
+                }
+            });
+            return;
+        }
+
         if (uri != _uri)
         {
             return;

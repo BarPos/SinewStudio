@@ -32,4 +32,28 @@ public sealed class NotebookTextTests
         Assert.Equal("```sinew\n```\n", text);
         Assert.Equal([new NotebookCellText(true, "")], NotebookText.Read(text).Cells);
     }
+
+    [Fact]
+    public void Maps_file_lines_back_to_cell_lines()
+    {
+        NotebookCellText[] cells =
+        [
+            new(false, "# Sales"),
+            new(true, "\nx = 1\ny = 2", "load"),
+            new(false, "  "),
+            new(true, ""),
+            new(true, "x + y"),
+        ];
+        string text = NotebookText.Write("Sales", cells, out var lines);
+        string[] fileLines = text.Split('\n');
+
+        Assert.Equal(cells.Length, lines.Count);
+        Assert.Equal("x = 1", fileLines[lines[1].First]);
+        Assert.Equal(1, lines[1].CellLine(lines[1].First)); // the blank first line of the cell is not written
+        Assert.Equal(2, lines[1].CellLine(lines[1].First + 1));
+        Assert.Equal(-1, lines[1].CellLine(lines[1].First + 2));
+        Assert.Equal(-1, lines[3].CellLine(lines[3].First));
+        Assert.Equal("x + y", fileLines[lines[4].First]);
+        Assert.Equal(0, lines[4].CellLine(lines[4].First));
+    }
 }

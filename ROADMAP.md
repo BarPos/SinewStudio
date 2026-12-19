@@ -40,7 +40,7 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [x] Explain (Environment pane) and Why this row (data viewer)
 - [x] Question dialogs for `ask`, `confirm` and `choose`; cancelling one stops the run
 - [x] `.snwnb` notebooks: text and code cells, run a cell (Shift+Enter) or all, outputs under each cell, Render to HTML (engine support in BarPos/Sinew#33)
-- [ ] Notebook cells get errors as you type from `sinew lsp`
+- [x] Notebook cells get errors as you type from `sinew lsp`: the whole notebook goes to the server, which checks its code cells as one program, and each problem is underlined in its cell and listed under it
 - [ ] Gate: a preview build for testers
 - [x] Charts from `show` lines go to Plots (and under notebook cells), not only a run's last value
 - [x] Themes (Light, Paper, Dark, Midnight, Plum, Ember, High contrast, or following the system), chosen in Settings

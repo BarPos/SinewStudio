@@ -27,6 +27,8 @@ public sealed partial class App : Application
                 window.Opened += async (_, _) =>
                 {
                     int exitCode = await SmokeTest.RunAsync(window);
+                    await window.CleanUpAsync();
+                    Console.Out.Flush();
                     desktop.Shutdown(exitCode);
                 };
             }

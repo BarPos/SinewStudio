@@ -53,6 +53,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly Document _editorDocument;
     private readonly LanguageFeatures _language;
     private readonly NotebookView _notebook;
+    private readonly DispatcherTimer _notebookCheck;
     private readonly AgentView _agent;
     private readonly ProjectView _files;
     private readonly ContentControl _editorContent = new();
@@ -108,11 +109,24 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _editor.Document.TextChanged += (_, _) => MarkDirty();
         _notebook = new NotebookView();
         _notebook.Changed += MarkDirty;
+        _notebook.Changed += () =>
+        {
+            _notebookCheck!.Stop();
+            _notebookCheck!.Start();
+        };
+        _notebook.ProblemsChanged += () => SetStatus(_status);
+        _notebookCheck = new DispatcherTimer(TimeSpan.FromMilliseconds(300), DispatcherPriority.Background, async (_, _) =>
+        {
+            _notebookCheck!.Stop();
+            await _language!.NotebookChangedAsync();
+        });
+        _notebookCheck.Stop();
         _notebook.RunRequested += RunCellAsync;
         _notebook.RunAllRequested += async () => await RunAllCellsAsync();
         _notebook.RenderRequested += async () => await RenderNotebookAsync();
         _language = new LanguageFeatures(_editor, DocumentUri(NotebookText.IsNotebook(file) ? null : file));
         _language.DiagnosticsChanged += () => SetStatus(_status);
+        _language.NotebookDiagnostics += _notebook.ShowProblems;
 
         _console = new ConsoleView();
         _console.Submitted += async (_, code) => await RunAsync(code);
@@ -307,16 +321,56 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         Opened += async (_, _) => await StartLanguageServerAsync();
         _files.Show(_project);
         Watch();
-        Closed += async (_, _) =>
+    }
+
+    private Task? _cleanUp;
+    private bool _closeAfterCleanUp;
+
+    /// <summary>
+    /// Stops the language server and the agent before the window goes away. They used to stop after the program had
+    /// begun to exit, which could crash it while it closed; now closing waits for them (a few seconds at most).
+    /// </summary>
+    protected override async void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        if (e.Cancel || _closeAfterCleanUp)
         {
-            _watcher?.Dispose();
-            _editorTheme.Dispose();
-            _textMate.Dispose();
-            _notebook.DisposeCells();
-            _session.Dispose();
-            await _language.DisposeAsync();
-            await _agent.DisconnectAsync();
-        };
+            return;
+        }
+
+        e.Cancel = true;
+        await CleanUpAsync();
+        _closeAfterCleanUp = true;
+        Close();
+    }
+
+    /// <summary>Stops everything the window started. Safe to call more than once.</summary>
+    internal Task CleanUpAsync() => _cleanUp ??= CleanUp();
+
+    private async Task CleanUp()
+    {
+        _diskTimer.Stop();
+        _notebookCheck.Stop();
+        _watcher?.Dispose();
+        _watcher = null;
+        await Task.WhenAny(StopServices(), Task.Delay(TimeSpan.FromSeconds(5)));
+        _editorTheme.Dispose();
+        _textMate.Dispose();
+        _notebook.DisposeCells();
+        _session.Dispose();
+
+        async Task StopServices()
+        {
+            try
+            {
+                await _agent.DisconnectAsync();
+                await _language.DisposeAsync();
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+            {
+                // Closing anyway.
+            }
+        }
     }
 
     /// <summary>Finishes when the language server has started, or has failed to start.</summary>
@@ -336,6 +390,9 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             SetStatus(_status);
         }
     }
+
+    private static string NotebookUri(string? file)
+        => file is null ? "untitled:untitled.snwnb" : new Uri(file).AbsoluteUri;
 
     private static string DocumentUri(string? file)
         => file is null ? "untitled:untitled.snw" : new Uri(file).AbsoluteUri;
@@ -377,12 +434,12 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         string text = await File.ReadAllTextAsync(_file);
         if (NotebookText.IsNotebook(_file))
         {
-            // The language server keeps the last script; the notebook's cells are checked when they run.
             ShowNotebook(text);
         }
         else
         {
             _editorContent.Content = _editor;
+            await _language.CloseNotebookAsync();
             _editor.Text = text;
             _editor.CaretOffset = 0;
             await _language.ReopenAsync(DocumentUri(_file));
@@ -435,7 +492,13 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         {
             _savedText = _notebook.Text;
             await File.WriteAllTextAsync(path, _savedText);
+            bool movedNotebook = path != _file;
             _file = path;
+            if (movedNotebook)
+            {
+                await _language.OpenNotebookAsync(NotebookUri(_file), () => _notebook.Text);
+            }
+
             _diskBar.IsVisible = false;
             Watch();
             _dirty = false;
@@ -815,6 +878,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             if (IsNotebookOpen)
             {
                 _notebook.Load(content);
+                _ = _language.NotebookChangedAsync();
             }
             else
             {
@@ -988,6 +1052,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         if (IsNotebookOpen)
         {
             _notebook.Load(disk);
+            _ = _language.NotebookChangedAsync();
         }
         else
         {
@@ -1028,6 +1093,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _notebook.Load(text);
         _editorContent.Content = _notebook;
         _cellRuns = 0;
+        _ = _language.OpenNotebookAsync(NotebookUri(_file), () => _notebook.Text);
     }
 
     /// <summary>Runs one code cell in the console session and shows its outcome under it.</summary>
@@ -1137,11 +1203,10 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         }
 
         _status = text;
-        int errors = _language.Diagnostics.Count(d => d.IsError);
-        int warnings = _language.Diagnostics.Count - errors;
-        string problems = IsNotebookOpen
-            ? "Notebook: errors show under the cells"
-            : _language.IsConnected
+        var diagnostics = IsNotebookOpen ? _notebook.Problems : _language.Diagnostics;
+        int errors = diagnostics.Count(d => d.IsError);
+        int warnings = diagnostics.Count - errors;
+        string problems = _language.IsConnected
                 ? $"{Plural(errors, "error")}, {Plural(warnings, "warning")}"
                 : "No language server";
         StatusText.Text = text;
