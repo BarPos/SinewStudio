@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private DocumentDock _documents = null!;
     private readonly Dictionary<string, (Tool Tool, string Home)> _tools = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (Document Document, DataView View)> _dataViews = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (Document Document, ValueView View)> _valueViews = new(StringComparer.Ordinal);
     private Document _editorDocument = null!;
     private readonly DockPanel _editorPanel;
     private readonly LanguageFeatures _language;
@@ -161,6 +162,11 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _environment = new EnvironmentView();
         _environment.ViewRequested += async name => await ViewTableAsync(name);
         _environment.ExplainRequested += async name => await RunAsync($"explain {name}");
+        _environment.ShowRequested += async name => await RunAsync($"show {name}");
+        _environment.TextRequested += async name => await ViewValueAsync(name);
+        _environment.RemoveRequested += async names => await RemoveValuesAsync(names);
+        _environment.ClearRequested += async () => await ClearEnvironmentAsync(confirm: true);
+        _environment.ImportRequested += async () => await ImportDataAsync();
         _agent = new AgentView
         {
             Host = this,
@@ -580,6 +586,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("View", "Show Plots", null, Sync(() => ShowTool("Plots"))),
             Command("View", "Show Reports", null, Sync(ShowReportsPane)),
             Command("View", "Show Environment", null, Sync(() => ShowTool("Environment"))),
+            Command("Session", "Clear the environment (remove every value)", null, () => ClearEnvironmentAsync(confirm: true)),
+            Command("Session", "Import a data file…", null, () => ImportDataAsync()),
             Command("View", "Show Files", null, Sync(() => ShowTool("Project"))),
             Command("View", "Show the console", null, Sync(() => ShowTool("Console"))),
             Command("View", "Reset layout", null, Sync(ResetLayout)),
@@ -1041,6 +1049,143 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
         SetStatus(_status.StartsWith("Reading ", StringComparison.Ordinal) ? "Ready" : _status);
         return open.View;
+    }
+
+    /// <summary>Opens the whole value bound to <paramref name="name"/> as text in a tab next to the editor.</summary>
+    internal async Task<ValueView?> ViewValueAsync(string name)
+    {
+        string? text = await _session.GetTextAsync(name);
+        if (text is null)
+        {
+            SetStatus($"{name} is not bound");
+            return null;
+        }
+
+        if (!_valueViews.TryGetValue(name, out var open) || !(_documents.VisibleDockables?.Contains(open.Document) ?? false))
+        {
+            var view = new ValueView();
+            var document = new Document { Id = "Value:" + name, Title = name, Content = view, CanClose = true };
+            open = (document, view);
+            _valueViews[name] = open;
+            _factory.AddDockable(_documents, document);
+        }
+
+        string type = _environment.Bindings.FirstOrDefault(b => b.Name == name)?.Type ?? "value";
+        open.View.Show(name, type, text);
+        _factory.SetActiveDockable(open.Document);
+        _factory.SetFocusedDockable(_documents, open.Document);
+        return open.View;
+    }
+
+    /// <summary>Removes values from the session, and closes their data and value tabs.</summary>
+    internal async Task RemoveValuesAsync(IReadOnlyList<string> names)
+    {
+        var removed = await _session.RemoveAsync(names);
+        CloseValueTabs(removed);
+        await RefreshEnvironmentAsync();
+        SetStatus(removed.Count switch
+        {
+            0 => "Nothing was removed",
+            1 => $"Removed {removed[0]}",
+            _ => $"Removed {removed.Count} values",
+        });
+    }
+
+    /// <summary>Removes every value from the session, after asking when <paramref name="confirm"/> is set.</summary>
+    internal async Task ClearEnvironmentAsync(bool confirm)
+    {
+        int count = _environment.Bindings.Count;
+        if (count == 0)
+        {
+            SetStatus("The environment is already empty");
+            return;
+        }
+
+        if (confirm)
+        {
+            string? answer = await Dialogs.ChooseAsync(this, "Clear the environment",
+                $"Remove all {count} values from the session? Tables, values and functions you bound will be gone; files on disk are not touched.",
+                "Remove all", "Cancel");
+            if (answer != "Remove all")
+            {
+                return;
+            }
+        }
+
+        var names = _environment.Bindings.Select(b => b.Name).ToList();
+        await _session.ClearAsync();
+        CloseValueTabs(names);
+        await RefreshEnvironmentAsync();
+        SetStatus($"Removed all {count} values");
+    }
+
+    private void CloseValueTabs(IEnumerable<string> names)
+    {
+        foreach (string name in names)
+        {
+            if (_dataViews.Remove(name, out var data))
+            {
+                _factory.CloseDockable(data.Document);
+            }
+
+            if (_valueViews.Remove(name, out var value))
+            {
+                _factory.CloseDockable(value.Document);
+            }
+        }
+    }
+
+    private static readonly FilePickerFileType DataFiles = new("Data files")
+    {
+        Patterns = ["*.csv", "*.tsv", "*.txt", "*.xlsx", "*.json", "*.ndjson", "*.jsonl", "*.parquet", "*.arrow", "*.feather"],
+    };
+
+    /// <summary>
+    /// Reads a data file into a new table, as RStudio's Import Dataset does: asks for the file (unless given) and the
+    /// table's name, then runs the read line in the console, so it can be copied into a script, and opens the rows.
+    /// </summary>
+    internal async Task ImportDataAsync(string? path = null, string? name = null)
+    {
+        if (path is null)
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Import a data file",
+                AllowMultiple = false,
+                FileTypeFilter = [DataFiles, FilePickerFileTypes.All],
+            });
+            if (files is not [var picked] || picked.TryGetLocalPath() is not { } local)
+            {
+                return;
+            }
+
+            path = local;
+        }
+
+        if (ImportCode.ReaderFor(path) is null)
+        {
+            SetStatus($"Sinew cannot read {Path.GetFileName(path)}: use a CSV, Excel, JSON, Parquet or Arrow file");
+            return;
+        }
+
+        name ??= await Dialogs.AskTextAsync(this, "Import a data file", $"Name for the table read from {Path.GetFileName(path)}:", ImportCode.NameFor(path), "Import");
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return;
+        }
+
+        name = name.Trim();
+        if (!ImportCode.IsName(name))
+        {
+            SetStatus($"{name} is not a name Sinew can bind: use letters, digits and _, starting with a letter");
+            return;
+        }
+
+        var outcome = await RunAsync(ImportCode.For(name, path, _session.BaseDirectory));
+        if (outcome.Success)
+        {
+            await ViewTableAsync(name);
+        }
     }
 
     /// <summary>Stops the run in progress, if there is one. Esc and the Stop button do this.</summary>

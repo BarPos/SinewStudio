@@ -181,4 +181,22 @@ public sealed class SessionHostTests : IDisposable
         Assert.Null(outcome.Png);
         Assert.Contains("All paid.", outcome.Html, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Removes_values_clears_them_and_shows_them_whole()
+    {
+        using var session = new SessionHost(_folder);
+        var token = TestContext.Current.CancellationToken;
+        await session.RunAsync("a = 1\nb = [1, 2, 3]\nc = \"x\"", cancellationToken: token);
+
+        Assert.Equal("[1, 2, 3]", await session.GetTextAsync("b", token));
+        Assert.Equal(["a"], await session.RemoveAsync(["a", "missing"], token));
+        Assert.Equal(["b", "c"], (await session.GetBindingsAsync(token)).Select(b => b.Name));
+        Assert.False((await session.RunAsync("a", cancellationToken: token)).Success);
+
+        await session.ClearAsync(token);
+
+        Assert.Empty(await session.GetBindingsAsync(token));
+        Assert.Null(await session.GetTextAsync("b", token));
+    }
 }
