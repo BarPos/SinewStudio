@@ -27,6 +27,7 @@ function Stop-Tree([System.Diagnostics.Process] $process) {
 
 function Invoke-Msiexec([string[]] $arguments, [string] $what, [string] $log) {
     $process = Start-Process -FilePath msiexec.exe -ArgumentList $arguments -PassThru
+    $null = $process.Handle  # keeps the exit code readable after WaitForExit with a time limit
     if (-not $process.WaitForExit(600000)) {
         Stop-Tree $process
         if (Test-Path $log) { Get-Content $log -Tail 40 | Write-Host }
@@ -42,6 +43,7 @@ function Invoke-Studio([string[]] $arguments, [int] $seconds) {
     $out = Join-Path $logs "$name.out.txt"
     $err = Join-Path $logs "$name.err.txt"
     $process = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+    $null = $process.Handle
     $finished = $process.WaitForExit($seconds * 1000)
     if (-not $finished) { Stop-Tree $process; Start-Sleep -Seconds 2 }
     $text = (@(Get-Content $out -ErrorAction SilentlyContinue) + @(Get-Content $err -ErrorAction SilentlyContinue)) -join "`n"
