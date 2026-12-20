@@ -699,6 +699,40 @@ internal static class SmokeTest
 
                             secretsForm.Close();
                         }
+
+                        // Snapshots: a snapshot of a report, a replay on the kept data after the file changed, and a
+                        // comparison of the report on today's data with the snapshot's.
+                        File.WriteAllText(Path.Combine(sales, "data.csv"), "id,amount\n1,10\n2,20\n");
+                        string reportFile = Path.Combine(sales, "src", "report.snw");
+                        File.WriteAllText(reportFile, "rows = read csv \"data.csv\"\nprint(sum(rows.amount))\n");
+                        await window.OpenFileAsync(reportFile);
+                        var snapshots = window.SnapshotsPane;
+                        await snapshots.RefreshAsync();
+                        if (snapshots.Summary.Contains("cannot list snapshots", StringComparison.Ordinal))
+                        {
+                            Console.WriteLine("  (snapshots skipped: the sinew in use is too old for sinew snapshots)");
+                        }
+                        else
+                        {
+                            var taken = await snapshots.TakeAsync();
+                            File.WriteAllText(Path.Combine(sales, "data.csv"), "id,amount\n1,10\n2,25\n3,5\n");
+                            int replayCode = await snapshots.ReplayAsync(taken);
+                            bool replayOld = snapshots.Output.Contains("30", StringComparison.Ordinal);
+                            int changed = await snapshots.CompareAsync(taken);
+                            bool compared = snapshots.LastComparison.Any(l => l is { Kind: '-', Text: "30" }) && snapshots.LastComparison.Any(l => l is { Kind: '+', Text: "40" });
+                            Check("snapshot, replay and compare", taken is { Files: ["data.csv"] } && replayCode == 0 && replayOld && changed > 0 && compared,
+                                $"taken {taken?.Name} ({taken?.Inputs}), replay {replayCode} '{snapshots.Output.ReplaceLineEndings(" | ")}', changed {changed}: {snapshots.Summary}");
+                            if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } snapShot)
+                            {
+                                window.ShowTool("Snapshots");
+                                await Task.Delay(400);
+                                SaveScreenshot(window, Path.ChangeExtension(snapShot, null) + "-snapshots.png");
+                            }
+
+                            snapshots.ConfirmRemove = _ => Task.FromResult(true);
+                            bool snapshotRemoved = taken is not null && await snapshots.RemoveAsync(taken) && snapshots.Snapshots.Count == 0;
+                            Check("deletes a snapshot", snapshotRemoved, snapshots.Summary);
+                        }
                     }
                 }
             }

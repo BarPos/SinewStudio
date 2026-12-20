@@ -25,7 +25,7 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 
 - [x] Rename, find references and go to definition (engine: `sinew lsp`, BarPos/Sinew#37)
 - [x] Secrets: project settings (Secrets page, or Project: Secrets… in the palette and the Manage menu) list the secrets the code reads for an `--env` and where each value comes from; Store and Remove keep values in the OS keychain through `sinew secrets` (engine: BarPos/Sinew#38)
-- [ ] Snapshots: list `.sinew/snapshots`, replay and compare
+- [x] Snapshots: a Snapshots pane lists `.sinew/snapshots` (newest first, with the files and queries each kept), takes a snapshot of the file in front, replays one, compares the file on today's data with a snapshot's, and deletes one (engine: `sinew snapshots`, BarPos/Sinew#39)
 - [ ] SQL browser: connections from sinew.toml, schema, run read sql, cache status
 - [ ] Live pane: watched sources, last change, redraws, pause and resume
 - [ ] Git: changed files, diff, stage, signed commit through the system git
