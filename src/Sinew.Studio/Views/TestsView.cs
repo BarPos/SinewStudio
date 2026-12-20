@@ -273,6 +273,14 @@ internal sealed class TestsView : DockPanel
                 },
             };
             ToolTip.SetTip(item, test);
+            item.ContextMenu = Ui.Menu(
+                Ui.Item("Run this test", () => _ = RunAsync(test)),
+                Ui.Item(golden ? "Update its .out file" : "Write its .out file", () => _ = RunAsync(test, update: true)),
+                null,
+                Ui.Item("Open", () => FileOpened?.Invoke(test)),
+                File.Exists(Path.ChangeExtension(test, ".out")) ? Ui.Item("Open its .out file", () => FileOpened?.Invoke(Path.ChangeExtension(test, ".out"))) : null,
+                null,
+                Ui.Item("Run all tests", () => _ = RunAsync()));
             _list.Items.Add(item);
             if (test == selected)
             {

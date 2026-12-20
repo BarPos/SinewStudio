@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 
 namespace Sinew.Studio.Views;
@@ -43,5 +44,44 @@ internal static class Ui
         }
 
         return button;
+    }
+
+    /// <summary>A right-click menu item; <paramref name="gesture"/> is the shortcut shown beside it.</summary>
+    public static MenuItem Item(string header, Action action, KeyGesture? gesture = null, bool enabled = true)
+    {
+        var item = new MenuItem { Header = header, InputGesture = gesture, IsEnabled = enabled };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    /// <summary>A right-click menu of items; a null entry is a separator (never two in a row, nor at either end).</summary>
+    public static ContextMenu Menu(params MenuItem?[] items)
+    {
+        var menu = new ContextMenu();
+        Fill(menu, items);
+        return menu;
+    }
+
+    /// <summary>Replaces the items of <paramref name="menu"/>, as <see cref="Menu"/> lays them out.</summary>
+    public static void Fill(ContextMenu menu, params MenuItem?[] items)
+    {
+        menu.Items.Clear();
+        bool separate = false;
+        foreach (var item in items)
+        {
+            if (item is null)
+            {
+                separate = menu.Items.Count > 0;
+                continue;
+            }
+
+            if (separate)
+            {
+                menu.Items.Add(new Separator());
+                separate = false;
+            }
+
+            menu.Items.Add(item);
+        }
     }
 }

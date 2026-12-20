@@ -543,6 +543,25 @@ internal static class SmokeTest
                 RunOutcome place = await window.RunAsync("project_dir()");
                 Check("project_dir() is the open project", place.Success && place.Display?.Contains("places", StringComparison.Ordinal) == true && window.Session.ProjectDirectory == project,
                     place.Error ?? place.Display ?? "");
+
+                // Right-click menus: the editor's fits the file in front; the Files pane's makes, renames and
+                // deletes files, and open tabs follow.
+                string[] Headers(IEnumerable<Avalonia.Controls.MenuItem?> items) => [.. items.OfType<Avalonia.Controls.MenuItem>().Where(i => i.IsEnabled).Select(i => i.Header as string ?? "")];
+                string[] scriptMenu = Headers(window.EditorMenuItems());
+                string made = await window.NewFileInAsync(project, "made.csv") ?? "";
+                string[] csvMenu = Headers(window.EditorMenuItems());
+                Check("editor menu fits the file", scriptMenu.Contains("Run line") && scriptMenu.Contains("Format the file") && scriptMenu.Contains("Paste") && !csvMenu.Contains("Run line") && csvMenu.Contains("Copy path"),
+                    string.Join(", ", scriptMenu));
+                string renamed = await window.RenameAsync(made, "renamed.csv") ?? "";
+                bool followed = window.ActiveFile.Path == renamed && File.Exists(renamed) && !File.Exists(made);
+                int filesBefore = window.OpenFiles.Count;
+                bool deleted = await window.DeleteAsync(renamed, confirm: false);
+                await WaitUntilAsync(() => window.OpenFiles.Count == filesBefore - 1);
+                Check("files menu: new, rename, delete", made.Length > 0 && followed && deleted && !File.Exists(renamed) && window.OpenFiles.Count == filesBefore - 1 && window.FilesPane.MenuFor(script, folder: false).Items.Count > 5,
+                    $"{Path.GetFileName(made)} → {Path.GetFileName(renamed)}, followed {followed}, deleted {deleted}, {window.OpenFiles.Count} of {filesBefore} tabs");
+                int charts = window.PlotsPane.Count;
+                window.PlotsPane.RemoveCurrent();
+                Check("plots menu removes a chart", charts == 0 || window.PlotsPane.Count == charts - 1, $"{window.PlotsPane.Count} of {charts}");
             }
 
             // Updates: a newer release on a stand-in GitHub on this computer; Update downloads the installer and checks
