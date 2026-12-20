@@ -21,15 +21,15 @@ public sealed class AgentSessionTests : IDisposable
 
         public string? ReadOpenFile(string path) => path == openPath ? OpenText : null;
 
-        public bool WriteOpenFile(string path, string content)
+        public Task<bool> WriteOpenFileAsync(string path, string content)
         {
             if (path != openPath)
             {
-                return false;
+                return Task.FromResult(false);
             }
 
             OpenText = content;
-            return true;
+            return Task.FromResult(true);
         }
 
         public bool MayUse(string path) => true;

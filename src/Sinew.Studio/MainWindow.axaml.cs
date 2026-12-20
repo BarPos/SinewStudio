@@ -64,6 +64,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly LanguageFeatures _language;
     private readonly NotebookView _notebook;
     private readonly InlineCompletion _inline;
+    private readonly AgentEdits _agentEdits;
     private (ICompletionProvider? Provider, CompletionSettings Settings)? _completionSource;
     private readonly DispatcherTimer _notebookCheck;
     private readonly AgentView _agent;
@@ -121,6 +122,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _editor.Options.IndentationSize = 2;
         _registry = new SinewRegistryOptions(EditorTheme.TextMateTheme);
         _textMate = _editor.InstallTextMate(_registry);
+        _agentEdits = new AgentEdits(_editor);
+        _editor.TextArea.TextEntering += (_, _) => _lastTyped = DateTime.UtcNow;
         _textMate.SetGrammar(_registry.ScopeFor(first.Kind == FileKind.Notebook ? null : file) ?? SinewRegistryOptions.ScopeName);
         _editorTheme = EditorTheme.Track(_editor, _textMate);
         _editor.AddHandler(KeyDownEvent, OnEditorKeyDown, RoutingStrategies.Tunnel);
@@ -1332,6 +1335,9 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     internal TextEditor Editor => _editor;
 
+    /// <summary>The agent's cursor in the editor, for the smoke test.</summary>
+    internal AgentEdits AgentEdits => _agentEdits;
+
     internal SessionHost Session => _session;
 
     internal ConsoleView ConsolePane => _console;
@@ -1627,19 +1633,74 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     }
 
     string? Agents.IAgentHost.ReadOpenFile(string path)
-        => Dispatcher.UIThread.Invoke(() => SamePath(path, _file) ? (IsNotebookOpen ? _notebook.Text : _editor.Text) : null);
+        => Dispatcher.UIThread.Invoke(() => _openFiles.FirstOrDefault(f => SamePath(path, f.Path)) is { } open ? TextOf(open) : null);
 
-    bool Agents.IAgentHost.WriteOpenFile(string path, string content)
-        => Dispatcher.UIThread.Invoke(() =>
+    /// <summary>A file's text as its tab has it, unsaved changes included.</summary>
+    private string TextOf(OpenFile open)
+        => open == _active
+            ? (IsNotebookOpen ? _notebook.Text : _editor.Text)
+            : (open.Kind == FileKind.Notebook ? open.NotebookText ?? "" : open.Text.Text);
+
+    Task<bool> Agents.IAgentHost.WriteOpenFileAsync(string path, string content)
+        => Dispatcher.UIThread.InvokeAsync(() => WriteForAgentAsync(path, content));
+
+    /// <summary>Whether the person typed in the last few seconds; the agent's edits then do not switch tabs.</summary>
+    private bool PersonIsTyping => DateTime.UtcNow - _lastTyped < TimeSpan.FromSeconds(3);
+
+    private DateTime _lastTyped;
+
+    /// <summary>
+    /// Shows a file the agent writes in the editor, as the agent's cursor types it in. An open file changes in its
+    /// tab, unsaved, so it can be read, undone or saved; its tab comes to the front unless the person is typing. Any
+    /// other file is written on disk and then opened in a tab, with the change shown the same way.
+    /// </summary>
+    internal async Task<bool> WriteForAgentAsync(string path, string content)
+    {
+        var open = _openFiles.FirstOrDefault(f => SamePath(path, f.Path));
+        if (open is null)
         {
-            if (!SamePath(path, _file))
+            string old = File.Exists(path) ? await File.ReadAllTextAsync(path) : "";
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, content);
+            if (!PersonIsTyping && OpenFile.LooksLikeText(path))
             {
-                return false;
+                await OpenFileAsync(path);
+                if (SamePath(path, _active.Path) && !IsNotebookOpen)
+                {
+                    var (start, _, inserted) = AgentEdits.Diff(old, content);
+                    _agentEdits.Show(start, inserted.Length);
+                    SetStatus($"The agent wrote {Path.GetFileName(path)}");
+                }
             }
 
-            // The agent's edit goes into the editor, unsaved, so it can be read, undone or saved.
+            return true;
+        }
+
+        if (open != _active && !PersonIsTyping)
+        {
+            await ActivateAsync(open);
+        }
+
+        if (open == _active)
+        {
             return SetEditorText(content, "The agent") is null;
-        });
+        }
+
+        // The person is typing in another tab: the change goes into this file's tab without bringing it forward.
+        if (open.Kind == FileKind.Notebook)
+        {
+            open.NotebookText = content;
+        }
+        else
+        {
+            _agentEdits.Apply(open.Text, content);
+        }
+
+        open.Dirty = true;
+        open.Tab.Title = open.Name + " •";
+        SetStatus($"The agent edited {open.Name} in its tab; save to keep it");
+        return true;
+    }
 
     Task<RunOutcome> Agents.IStudioTools.RunInConsoleAsync(string code) => Dispatcher.UIThread.InvokeAsync(() => RunAsync(code));
 
@@ -1689,7 +1750,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         }
         else
         {
-            _editor.Document.Replace(0, _editor.Document.TextLength, content);
+            _agentEdits.Apply(_editor.Document, content);
         }
 
         MarkDirty();

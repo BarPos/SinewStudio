@@ -19,8 +19,11 @@ internal interface IAgentHost
     /// <summary>The text of <paramref name="path"/> when it is open in the editor (with unsaved changes), else null.</summary>
     string? ReadOpenFile(string path);
 
-    /// <summary>Puts <paramref name="content"/> in the editor when <paramref name="path"/> is open there; false when it is not.</summary>
-    bool WriteOpenFile(string path, string content);
+    /// <summary>
+    /// Shows the agent's write of <paramref name="content"/> to <paramref name="path"/> in the editor: into the file's
+    /// tab, unsaved, when it is open; true when Studio took care of it, false to write the file on disk as asked.
+    /// </summary>
+    Task<bool> WriteOpenFileAsync(string path, string content);
 
     /// <summary>Asks the person; returns the chosen option's id, or null when they cancel.</summary>
     Task<string?> AskPermissionAsync(AgentPermissionRequest request);
@@ -413,7 +416,7 @@ internal sealed class AgentSession : IAsyncDisposable
             {
                 string path = Allowed(Absolute(parameters?["path"]?.GetValue<string>()));
                 string content = parameters?["content"]?.GetValue<string>() ?? "";
-                if (!_host.WriteOpenFile(path, content))
+                if (!await _host.WriteOpenFileAsync(path, content).ConfigureAwait(false))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                     await File.WriteAllTextAsync(path, content).ConfigureAwait(false);
