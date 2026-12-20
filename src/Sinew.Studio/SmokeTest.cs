@@ -559,6 +559,22 @@ internal static class SmokeTest
                 await WaitUntilAsync(() => window.OpenFiles.Count == filesBefore - 1);
                 Check("files menu: new, rename, delete", made.Length > 0 && followed && deleted && !File.Exists(renamed) && window.OpenFiles.Count == filesBefore - 1 && window.FilesPane.MenuFor(script, folder: false).Items.Count > 5,
                     $"{Path.GetFileName(made)} → {Path.GetFileName(renamed)}, followed {followed}, deleted {deleted}, {window.OpenFiles.Count} of {filesBefore} tabs");
+                // The agent's edits show in the editor as it makes them, with its own cursor: in the open file, and in
+                // a file it writes that was not open, which opens in a tab.
+                await window.OpenFileAsync(script);
+                string before = window.Editor.Text;
+                string? edited = window.SetEditorText(before + "# checked by the agent\n", "The agent");
+                bool cursorShown = window.AgentEdits.IsShowing && window.AgentEdits.CursorOffset >= before.Length;
+                string written = Path.Combine(scripts, "agent-notes.md");
+                bool handled = await window.WriteForAgentAsync(written, "# Notes from the agent\n");
+                Check("agent edits show live with its cursor", edited is null && cursorShown && handled && File.Exists(written) && window.ActiveFile.Path == written && window.AgentEdits.IsShowing,
+                    $"cursor {window.AgentEdits.CursorOffset}, in front {Path.GetFileName(window.ActiveFile.Path)}");
+                if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } agentShot)
+                {
+                    await Task.Delay(400);
+                    SaveScreenshot(window, Path.ChangeExtension(agentShot, null) + "-agent-edit.png");
+                }
+
                 int charts = window.PlotsPane.Count;
                 window.PlotsPane.RemoveCurrent();
                 Check("plots menu removes a chart", charts == 0 || window.PlotsPane.Count == charts - 1, $"{window.PlotsPane.Count} of {charts}");
