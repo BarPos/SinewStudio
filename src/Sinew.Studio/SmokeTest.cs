@@ -818,6 +818,58 @@ internal static class SmokeTest
                         livePane.Stop();
                         Check("live pane pauses, resumes and stops", heldBack && resumed && livePane.Host is null && livePane.Header.Contains("stopped", StringComparison.Ordinal),
                             $"held {heldBack}, resumed {resumed}: {livePane.Header}");
+
+                        // Git: a repository in the project folder, its new files, stage all, a commit through the
+                        // system git, then a change to one file with its diff. Skipped where git is not installed.
+                        var gitPane = window.GitPane;
+                        string? gitFolder = window.ProjectFolder;
+                        Projects.GitResult? gitInit = null;
+                        try
+                        {
+                            if (gitFolder is not null)
+                            {
+                                gitInit = await Projects.GitRepo.InitAsync(gitFolder);
+                            }
+                        }
+                        catch (FileNotFoundException)
+                        {
+                        }
+
+                        if (gitInit is not { Success: true } || gitFolder is null)
+                        {
+                            Console.WriteLine("  (git skipped: git is not installed)");
+                        }
+                        else
+                        {
+                            await Projects.GitRepo.RunAsync(gitFolder, ["config", "user.name", "Studio Smoke"]);
+                            await Projects.GitRepo.RunAsync(gitFolder, ["config", "user.email", "smoke@example.invalid"]);
+                            await Projects.GitRepo.RunAsync(gitFolder, ["config", "commit.gpgsign", "false"]);
+                            await gitPane.RefreshAsync();
+                            int newFiles = gitPane.Status?.Changes.Count(c => c.Untracked) ?? 0;
+                            bool stagedAll = await gitPane.StageAllAsync();
+                            gitPane.CommitMessage = "First commit from the smoke test";
+                            bool committed = await gitPane.CommitAsync();
+                            Check("git pane lists new files and commits them", newFiles > 3 && stagedAll && committed && gitPane.Status is { Changes.Count: 0, NoCommits: false },
+                                $"new {newFiles}, staged {stagedAll}, committed {committed}: {gitPane.Summary} | {gitPane.BranchLine}");
+
+                            File.AppendAllText(liveFile, "print(\"one more line\")\n");
+                            await gitPane.RefreshAsync();
+                            var changedFile = gitPane.Status?.Changes.FirstOrDefault(c => c.Path.EndsWith("live.snw", StringComparison.Ordinal));
+                            bool selected = changedFile is not null && gitPane.Select(changedFile.Path, staged: false);
+                            await gitPane.ShowDiffAsync(gitPane.Selected);
+                            bool diffShown = gitPane.DiffText.Contains("+print(\"one more line\")", StringComparison.Ordinal);
+                            bool stagedOne = changedFile is not null && await gitPane.StageAsync(changedFile) && gitPane.Status?.Staged.Count() == 1;
+                            Check("git pane shows a file's diff and stages it", selected && diffShown && stagedOne,
+                                $"selected {selected}, diff {diffShown}, staged {stagedOne}: {gitPane.Summary} | {gitPane.DiffText.ReplaceLineEndings(" | ")}");
+                            if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } gitShot)
+                            {
+                                window.ShowTool("Git");
+                                gitPane.Select(changedFile!.Path, staged: true);
+                                await gitPane.ShowDiffAsync(gitPane.Selected);
+                                await Task.Delay(500);
+                                SaveScreenshot(window, Path.ChangeExtension(gitShot, null) + "-git.png");
+                            }
+                        }
                     }
                 }
             }

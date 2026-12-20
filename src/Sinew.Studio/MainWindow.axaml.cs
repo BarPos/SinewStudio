@@ -74,6 +74,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly SnapshotsView _snapshots;
     private readonly DatabasesView _databases;
     private readonly LiveView _live;
+    private readonly GitView _git;
     private readonly ContentControl _editorContent = new();
     private readonly Border _diskBar;
     private readonly TextBlock _diskText;
@@ -237,6 +238,10 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             ProjectFolder = () => _project,
         };
         _live.Started += () => ShowTool("Live");
+        _git = new GitView();
+        _git.FileOpened += async path => await OpenFromFilesAsync(path);
+        // Commits made elsewhere (a terminal, another app) show when the window comes back to the front.
+        Activated += (_, _) => _ = _git.RefreshAsync();
         _databases = new DatabasesView
         {
             RunCode = RunDatabaseCodeAsync,
@@ -744,6 +749,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         try
         {
             await SaveFileAsync(path);
+            _ = _git.RefreshAsync();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -996,6 +1002,13 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("View", "Show Live", null, Sync(() => ShowTool("Live"))),
             Command("Run", "Run the file live (redraw when its data changes)", null, async () => await _live.StartAsync()),
             Command("Run", "Stop the live run", null, Sync(_live.Stop)),
+            Command("View", "Show Git", null, Sync(() => ShowTool("Git"))),
+            Command("Git", "Commit the staged files", null, async () =>
+            {
+                ShowTool("Git");
+                await _git.CommitAsync();
+            }),
+            Command("Git", "Stage every change", null, async () => await _git.StageAllAsync()),
             Command("Run", "Run the file with a snapshot of its inputs", null, async () => await _snapshots.TakeAsync()),
             Command("Run", "Run all tests", null, async () => await _tests.RunAsync()),
             Command("Run", "Run the project", null, async () => await _tasks.RunAsync(["run"], "Run the project")),
@@ -1261,12 +1274,13 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         var testsTool = MakeTool("Tests", "Tests", _tests, "ProjectDock");
         var snapshotsTool = MakeTool("Snapshots", "Snapshots", _snapshots, "ProjectDock");
         var databasesTool = MakeTool("Databases", "Databases", _databases, "ProjectDock");
+        var gitTool = MakeTool("Git", "Git", _git, "ProjectDock");
         var projectDock = new ToolDock
         {
             Id = "ProjectDock",
             Alignment = Alignment.Left,
             Proportion = 0.16,
-            VisibleDockables = factory.CreateList<IDockable>(projectTool, tasksTool, testsTool, snapshotsTool, databasesTool),
+            VisibleDockables = factory.CreateList<IDockable>(projectTool, gitTool, tasksTool, testsTool, snapshotsTool, databasesTool),
             ActiveDockable = projectTool,
         };
 
@@ -1932,6 +1946,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     internal LiveView LivePane => _live;
 
+    internal GitView GitPane => _git;
+
     /// <summary>
     /// Runs code from the Databases pane in the console. When the session does not know a database yet (it was added
     /// to sinew.toml after the session started), the session starts afresh in the project and the code runs again.
@@ -1987,6 +2003,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _tests.Show(project);
         _snapshots.Show(_project);
         _databases.Show(_project);
+        _git.Show(_project);
     }
 
     /// <summary>Makes <paramref name="folder"/> the project: the Files pane lists it, and the agent may change files in it.</summary>
