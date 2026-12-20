@@ -43,6 +43,7 @@ Download Studio from the [releases](https://github.com/BarPos/SinewStudio/releas
 - Charts appear in the Plots pane, drawn by Sinew's own renderer, with back and forward through the last 50 and Save PNG. Every chart a run draws goes there: those from `show` lines and the run's own value. In notebooks they also show under the cell.
 - Reports and charts as HTML in the Reports pane, through the system web view.
 - AI completion: a grey suggestion after the cursor as you pause typing (or on **Alt+\\**); **Tab** accepts it, **Esc** hides it. In Settings, AI completion, the suggestions come from the Claude API with your own key, from a local or OpenAI-compatible server (Ollama, LM Studio and others), or from your Claude plan through the AI agent.
+- The default layout: on the left, Files, Git and Packages on top and Tasks, Tests and Snapshots below; the editor and the console in the middle; on the right, Environment, Databases and Agent on top and Plots, Reports, Live and Help below. A row of tabs scrolls smoothly with a trackpad or the mouse wheel.
 - Panes can be moved, tabbed, pinned and floated. A pane dragged out of the window gets a window of its own; closing that window puts the pane back, and **Reset layout** in the command palette puts every pane back where it started.
 
 ```sh
