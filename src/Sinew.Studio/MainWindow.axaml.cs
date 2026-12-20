@@ -310,9 +310,15 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             {
                 [nameof(IDockWindow)] = () => new Dock.Avalonia.Controls.HostWindow(),
             },
-            DefaultHostWindowLocator = () => new Dock.Avalonia.Controls.HostWindow(),
+            DefaultHostWindowLocator = () =>
+            {
+                var host = new Dock.Avalonia.Controls.HostWindow();
+                Views.TabStripScrolling.Attach(host);
+                return host;
+            },
         };
         factory.WindowClosed += (_, _) => Dispatcher.UIThread.Post(RestoreMissing);
+        Views.TabStripScrolling.Attach(this);
         factory.ActiveDockableChanged += (_, e) =>
         {
             if (!_switching && FileOf(e.Dockable) is { } picked && picked != _active)
@@ -1274,24 +1280,42 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         {
             Id = "Center",
             Orientation = DockOrientation.Vertical,
-            Proportion = 0.52,
+            Proportion = 0.51,
             VisibleDockables = factory.CreateList<IDockable>(documents, new ProportionalDockSplitter(), consoleDock),
         };
 
         var projectTool = MakeTool("Project", "Files", _files, "ProjectDock");
-        var tasksTool = MakeTool("Tasks", "Tasks", _tasks, "ProjectDock");
-        var testsTool = MakeTool("Tests", "Tests", _tests, "ProjectDock");
-        var snapshotsTool = MakeTool("Snapshots", "Snapshots", _snapshots, "ProjectDock");
-        var databasesTool = MakeTool("Databases", "Databases", _databases, "ProjectDock");
         var gitTool = MakeTool("Git", "Git", _git, "ProjectDock");
         var packagesTool = MakeTool("Packages", "Packages", _packages, "ProjectDock");
+        var tasksTool = MakeTool("Tasks", "Tasks", _tasks, "WorkDock");
+        var testsTool = MakeTool("Tests", "Tests", _tests, "WorkDock");
+        var snapshotsTool = MakeTool("Snapshots", "Snapshots", _snapshots, "WorkDock");
+        var databasesTool = MakeTool("Databases", "Databases", _databases, "EnvironmentDock");
+
+        // The left side: the project's files and what changes them (Git, Packages) on top, and what runs on
+        // them (Tasks, Tests, Snapshots) below, so neither group hides behind a row of seven tabs.
         var projectDock = new ToolDock
         {
             Id = "ProjectDock",
             Alignment = Alignment.Left,
-            Proportion = 0.16,
-            VisibleDockables = factory.CreateList<IDockable>(projectTool, gitTool, tasksTool, testsTool, snapshotsTool, databasesTool, packagesTool),
+            Proportion = 0.6,
+            VisibleDockables = factory.CreateList<IDockable>(projectTool, gitTool, packagesTool),
             ActiveDockable = projectTool,
+        };
+        var workDock = new ToolDock
+        {
+            Id = "WorkDock",
+            Alignment = Alignment.Left,
+            Proportion = 0.4,
+            VisibleDockables = factory.CreateList<IDockable>(tasksTool, testsTool, snapshotsTool),
+            ActiveDockable = tasksTool,
+        };
+        var left = new ProportionalDock
+        {
+            Id = "Left",
+            Orientation = DockOrientation.Vertical,
+            Proportion = 0.17,
+            VisibleDockables = factory.CreateList<IDockable>(projectDock, new ProportionalDockSplitter(), workDock),
         };
 
         var environmentTool = MakeTool("Environment", "Environment", _environment, "EnvironmentDock");
@@ -1301,7 +1325,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Id = "EnvironmentDock",
             Alignment = Alignment.Right,
             Proportion = 0.4,
-            VisibleDockables = factory.CreateList<IDockable>(environmentTool, agentTool),
+            VisibleDockables = factory.CreateList<IDockable>(environmentTool, databasesTool, agentTool),
             ActiveDockable = environmentTool,
         };
 
@@ -1331,7 +1355,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Id = "Main",
             Orientation = DockOrientation.Horizontal,
             VisibleDockables = factory.CreateList<IDockable>(
-                projectDock, new ProportionalDockSplitter(), center, new ProportionalDockSplitter(), right),
+                left, new ProportionalDockSplitter(), center, new ProportionalDockSplitter(), right),
         };
 
         var root = new RootDock

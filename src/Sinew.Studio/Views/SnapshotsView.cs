@@ -358,8 +358,8 @@ internal sealed class SnapshotsView : DockPanel
             }
         }
 
-        _empty.IsVisible = Snapshots.Count == 0;
-        _body.IsVisible = !_empty.IsVisible || _outputScroll.IsVisible;
+        _empty.IsVisible = Snapshots.Count == 0 && !_outputScroll.IsVisible;
+        _body.IsVisible = !_empty.IsVisible;
         UpdateButtons();
     }
 
