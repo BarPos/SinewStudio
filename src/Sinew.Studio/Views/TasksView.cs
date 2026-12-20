@@ -33,6 +33,13 @@ internal sealed class TasksView : DockPanel
         _stop.Click += (_, _) => Stop();
         SetDock(_stop, Avalonia.Controls.Dock.Right);
         header.Children.Add(_stop);
+        var manage = Ui.Flat("Manage ▾", "New projects and solutions, solution members, packages and settings");
+        var manageMenu = new ContextMenu();
+        manageMenu.Opening += (_, _) => Ui.Fill(manageMenu, ManageItems?.Invoke() ?? []);
+        manage.ContextMenu = manageMenu;
+        manage.Click += (_, _) => manageMenu.Open(manage);
+        SetDock(manage, Avalonia.Controls.Dock.Right);
+        header.Children.Add(manage);
         header.Children.Add(_title);
         SetDock(header, Avalonia.Controls.Dock.Top);
         Children.Add(header);
@@ -82,6 +89,12 @@ internal sealed class TasksView : DockPanel
     /// <summary>The exit code of the last run that finished, or null.</summary>
     public int? LastExitCode { get; private set; }
 
+    /// <summary>The items of the Manage menu, from the window.</summary>
+    public Func<MenuItem?[]>? ManageItems { get; set; }
+
+    /// <summary>Raised with a solution member's folder when the person opens it.</summary>
+    public event Action<string>? MemberOpened;
+
     /// <summary>Raised when a run starts, so the window can bring the pane forward.</summary>
     public event Action? RunStarted;
 
@@ -105,6 +118,33 @@ internal sealed class TasksView : DockPanel
         }
 
         _list.Children.Add(Row("Check", "sinew check", () => RunAsync(["check"], "Check")));
+        if (project.IsSolution)
+        {
+            _list.Children.Add(new TextBlock
+            {
+                Text = project.Members.Count == 0 ? "No projects in this solution yet: Manage, New project in this solution." : "Projects in this solution",
+                TextWrapping = TextWrapping.Wrap,
+                Classes = { "hint" },
+                Margin = new Thickness(4, 8, 4, 2),
+            });
+            foreach (string member in project.Members)
+            {
+                string folder = Path.GetFullPath(Path.Combine(project.Folder, member));
+                var open = Ui.Small("Open", $"Open {member}'s entry file");
+                open.Click += (_, _) => MemberOpened?.Invoke(folder);
+                var row = new DockPanel { Margin = new Thickness(0, 1) };
+                SetDock(open, Avalonia.Controls.Dock.Right);
+                row.Children.Add(open);
+                row.Children.Add(new TextBlock
+                {
+                    Text = member + (Directory.Exists(folder) ? "" : "  (missing)"),
+                    FontWeight = FontWeight.Medium,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                ToolTip.SetTip(row, folder);
+                _list.Children.Add(row);
+            }
+        }
         foreach (var task in project.Tasks)
         {
             _list.Children.Add(Row(task.Name, task.Command, () => RunTaskAsync(task.Name)));

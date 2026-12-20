@@ -20,6 +20,9 @@ internal enum FileAction
     CopyRelativePath,
     Reveal,
     Refresh,
+    NewProject,
+    AddToSolution,
+    RemoveFromSolution,
 }
 
 /// <summary>
@@ -92,6 +95,12 @@ internal sealed class ProjectView : DockPanel
     /// <summary>Raised with the path of a file the person opened from the tree.</summary>
     public event Action<string>? FileOpened;
 
+    /// <summary>
+    /// For a folder: true when it is a member of the open solution, false when it is a project that could be one, and
+    /// null when that does not apply.
+    /// </summary>
+    public Func<string, bool?>? MemberState { get; set; }
+
     /// <summary>Raised with what the person picked in the right-click menu and the file or folder it is for.</summary>
     public event Action<FileAction, string>? ActionRequested;
 
@@ -104,9 +113,14 @@ internal sealed class ProjectView : DockPanel
         string reveal = MainWindow.RevealLabel;
         if (folder)
         {
+            bool? member = MemberState?.Invoke(path);
             return [
                 Do("New file…", FileAction.NewFile),
                 Do("New folder…", FileAction.NewFolder),
+                Do(root ? "New project…" : "New project here…", FileAction.NewProject),
+                null,
+                member == false ? Do("Add to the solution", FileAction.AddToSolution) : null,
+                member == true ? Do("Remove from the solution", FileAction.RemoveFromSolution) : null,
                 null,
                 root ? null : Do("Rename…", FileAction.Rename),
                 root ? null : Do("Delete…", FileAction.Delete),

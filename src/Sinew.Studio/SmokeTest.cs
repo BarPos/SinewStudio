@@ -578,6 +578,20 @@ internal static class SmokeTest
                 int charts = window.PlotsPane.Count;
                 window.PlotsPane.RemoveCurrent();
                 Check("plots menu removes a chart", charts == 0 || window.PlotsPane.Count == charts - 1, $"{window.PlotsPane.Count} of {charts}");
+
+                // Projects and solutions: a new solution, a project made in it (added to its members), taken out and
+                // put back, all through sinew new and the solution's sinew.toml.
+                if (SinewLocator.Find() is not null)
+                {
+                    string? shop = await window.NewSolutionAsync(folder, "shop");
+                    string? sales = shop is null ? null : await window.NewProjectAsync(null, "sales");
+                    var members = window.OpenProject?.Members ?? [];
+                    bool entryOpen = sales is not null && window.ActiveFile.Path == Path.Combine(sales, "src", "main.snw");
+                    bool memberOut = sales is not null && await window.SetMemberAsync(sales, member: false) && window.OpenProject?.Members.Count == 0;
+                    bool memberBack = sales is not null && await window.SetMemberAsync(sales, member: true) && window.OpenProject?.Members.Count == 1;
+                    Check("new solution and project, members kept", shop is not null && members is ["sales"] && entryOpen && memberOut && memberBack && window.TasksPane.Project?.IsSolution == true,
+                        $"{shop} {sales} members: {string.Join(", ", members)}, entry open {entryOpen}, removed {memberOut}, added {memberBack}");
+                }
             }
 
             // Updates: a newer release on a stand-in GitHub on this computer; Update downloads the installer and checks
