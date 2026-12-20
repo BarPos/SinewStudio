@@ -71,6 +71,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly ProjectView _files;
     private readonly TasksView _tasks;
     private readonly TestsView _tests;
+    private readonly SnapshotsView _snapshots;
     private readonly ContentControl _editorContent = new();
     private readonly Border _diskBar;
     private readonly TextBlock _diskText;
@@ -221,6 +222,13 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _tests.NewTestRequested += async () => await NewTestAsync();
         _tests.FileOpened += async path => await OpenFromFilesAsync(path);
         _tests.RunStarted += () => ShowTool("Tests");
+        _snapshots = new SnapshotsView
+        {
+            Script = () => _active.Path is { } path && _active.Kind == FileKind.Sinew && !_active.Dirty ? path : null,
+            ConfirmRemove = async snapshot => await Dialogs.ChooseAsync(this, "Delete the snapshot",
+                $"Delete the snapshot {snapshot.Name} and the copies of the data it kept? This cannot be undone.", "Delete", "Cancel") == "Delete",
+        };
+        _snapshots.RunStarted += () => ShowTool("Snapshots");
 
         // A bar over the editor for when the open file changes on disk while it has unsaved changes.
         _diskText = new TextBlock { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
@@ -391,6 +399,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _diskTimer.Stop();
         _tasks.Stop();
         _tests.Stop();
+        _snapshots.Stop();
         _notebookCheck.Stop();
         _watcher?.Dispose();
         _watcher = null;
@@ -967,6 +976,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("View", "Show Files", null, Sync(() => ShowTool("Project"))),
             Command("View", "Show Tasks", null, Sync(() => ShowTool("Tasks"))),
             Command("View", "Show Tests", null, Sync(() => ShowTool("Tests"))),
+            Command("View", "Show Snapshots", null, Sync(() => ShowTool("Snapshots"))),
+            Command("Run", "Run the file with a snapshot of its inputs", null, async () => await _snapshots.TakeAsync()),
             Command("Run", "Run all tests", null, async () => await _tests.RunAsync()),
             Command("Run", "Run the project", null, async () => await _tasks.RunAsync(["run"], "Run the project")),
             Command("View", "Show the console", null, Sync(() => ShowTool("Console"))),
@@ -1229,12 +1240,13 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         var projectTool = MakeTool("Project", "Files", _files, "ProjectDock");
         var tasksTool = MakeTool("Tasks", "Tasks", _tasks, "ProjectDock");
         var testsTool = MakeTool("Tests", "Tests", _tests, "ProjectDock");
+        var snapshotsTool = MakeTool("Snapshots", "Snapshots", _snapshots, "ProjectDock");
         var projectDock = new ToolDock
         {
             Id = "ProjectDock",
             Alignment = Alignment.Left,
             Proportion = 0.16,
-            VisibleDockables = factory.CreateList<IDockable>(projectTool, tasksTool, testsTool),
+            VisibleDockables = factory.CreateList<IDockable>(projectTool, tasksTool, testsTool, snapshotsTool),
             ActiveDockable = projectTool,
         };
 
@@ -1893,6 +1905,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     internal TestsView TestsPane => _tests;
 
+    internal SnapshotsView SnapshotsPane => _snapshots;
+
     /// <summary>Shows the project folder in the Files, Tasks and Tests panes.</summary>
     private void ShowProject()
     {
@@ -1900,6 +1914,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         var project = Projects.SinewProject.Load(_project);
         _tasks.Show(project);
         _tests.Show(project);
+        _snapshots.Show(_project);
     }
 
     /// <summary>Makes <paramref name="folder"/> the project: the Files pane lists it, and the agent may change files in it.</summary>
