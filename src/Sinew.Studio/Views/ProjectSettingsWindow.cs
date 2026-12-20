@@ -8,7 +8,8 @@ namespace Sinew.Studio.Views;
 
 /// <summary>
 /// A form over a project's or solution's sinew.toml: its name and entry, its settings, tasks, packages, databases
-/// and (for a solution) members. Saving writes only the keys that changed, so comments and order stay.
+/// and (for a solution) members. Saving writes only the keys that changed, so comments and order stay. The Secrets
+/// page works on the OS keychain through sinew straight away; it never writes sinew.toml.
 /// </summary>
 internal sealed class ProjectSettingsWindow : Window
 {
@@ -18,6 +19,7 @@ internal sealed class ProjectSettingsWindow : Window
     public const string PackagesPage = "Packages";
     public const string DatabasesPage = "Databases";
     public const string MembersPage = "Members";
+    public const string SecretsPage = "Secrets";
 
     private readonly string _file;
     private readonly string _read;
@@ -49,8 +51,8 @@ internal sealed class ProjectSettingsWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         string[] pages = _settings.IsSolution
-            ? [General, SettingsPage, MembersPage, TasksPage, DatabasesPage]
-            : [General, SettingsPage, TasksPage, PackagesPage, DatabasesPage];
+            ? [General, SettingsPage, MembersPage, TasksPage, DatabasesPage, SecretsPage]
+            : [General, SettingsPage, TasksPage, PackagesPage, DatabasesPage, SecretsPage];
         _sections = new ListBox { ItemsSource = pages, SelectedItem = pages.Contains(page) ? page : General, Width = 150, Margin = new Thickness(8) };
         _sections.SelectionChanged += (_, _) => ShowPage(_sections.SelectedItem as string ?? General);
         var side = new Border
@@ -108,6 +110,7 @@ internal sealed class ProjectSettingsWindow : Window
             PackagesPage => ListPage(ProjectSettings.Dependencies, "Packages", "A version from the registry (^2.1), or an inline table such as { path = \"../common\" }. Run Install the packages after a change.", "Package", "Version", "^1.0"),
             DatabasesPage => ListPage(ProjectSettings.Databases, "Databases", "Names for read sql and watch sql. Write ${NAME} for a password kept in .env, never the password itself.", "Name", "Connection", "data/local.db"),
             MembersPage => MembersList(),
+            SecretsPage => SecretsList(),
             _ => FieldsPage(_settings.IsSolution ? "Solution" : "Project", "Paths are relative to this sinew.toml.", "General"),
         };
     }
@@ -338,6 +341,175 @@ internal sealed class ProjectSettingsWindow : Window
         {
             Spacing = 12,
             Children = { Heading("Members"), Note("The project folders of this solution, relative to it. Taking one out keeps its files."), list, add },
+        };
+    }
+
+    /// <summary>The secrets list as last shown, for the smoke test; null until it loaded.</summary>
+    internal SecretsReport? Secrets { get; private set; }
+
+    /// <summary>Finishes when the Secrets page has (re)loaded, for the smoke test.</summary>
+    internal Task SecretsLoaded { get; private set; } = Task.CompletedTask;
+
+    /// <summary>The environment the Secrets page shows (--env); empty for the plain secrets.</summary>
+    internal TextBox SecretsEnvironment { get; private set; } = new();
+
+    /// <summary>Stores a secret through sinew and reloads the list, for the page and the smoke test.</summary>
+    internal async Task<bool> SetSecretAsync(string name, string value)
+    {
+        var (ok, message) = await ProjectSecrets.SetAsync(Folder, name, SecretsEnv, value);
+        _problem.Text = ok ? "" : message;
+        return ok;
+    }
+
+    /// <summary>Removes a secret from the keychain through sinew, for the page and the smoke test.</summary>
+    internal async Task<bool> RemoveSecretAsync(string name)
+    {
+        var (ok, message) = await ProjectSecrets.RemoveAsync(Folder, name, SecretsEnv);
+        _problem.Text = ok ? "" : message;
+        return ok;
+    }
+
+    private string Folder => Path.GetDirectoryName(_file)!;
+
+    private string? SecretsEnv => string.IsNullOrWhiteSpace(SecretsEnvironment.Text) ? null : SecretsEnvironment.Text.Trim();
+
+    private Control SecretsList()
+    {
+        var list = new StackPanel { Spacing = 6 };
+        var status = Note("");
+        SecretsEnvironment = new TextBox { Text = SecretsEnvironment.Text, PlaceholderText = "none", Width = 160, Classes = { "mono" } };
+
+        async Task LoadAsync()
+        {
+            list.Children.Clear();
+            status.Text = "Looking for secret() in the code…";
+            SecretsReport report;
+            try
+            {
+                report = await ProjectSecrets.CheckAsync(Folder, SecretsEnv);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
+            {
+                status.Text = ex.Message;
+                return;
+            }
+
+            Secrets = report;
+            status.Text = report.Keychain is null
+                ? "There is no keychain on this computer, so keep these in .env (see .env.example) or in environment variables."
+                : $"Values you store here go into the {report.Keychain}, never into a file of the project.";
+            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("180,*,Auto,Auto"), ColumnSpacing = 8 };
+            header.Children.Add(new TextBlock { Text = "Name", Classes = { "muted" } });
+            var whereHeader = new TextBlock { Text = "Value", Classes = { "muted" } };
+            Grid.SetColumn(whereHeader, 1);
+            header.Children.Add(whereHeader);
+            list.Children.Add(header);
+            foreach (var secret in report.Secrets)
+            {
+                var line = new Grid { ColumnDefinitions = new ColumnDefinitions("180,*,Auto,Auto"), ColumnSpacing = 8 };
+                var name = new TextBlock { Text = secret.Name, Classes = { "mono" }, VerticalAlignment = VerticalAlignment.Center };
+                ToolTip.SetTip(name, secret.UsedIn.Count == 0 ? "Not used in the code" : "Used in " + string.Join(", ", secret.UsedIn));
+                var where = new TextBlock { Text = ProjectSecrets.Describe(secret), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                if (!secret.IsSet)
+                {
+                    where.Classes.Add("error-text");
+                }
+
+                Grid.SetColumn(where, 1);
+                line.Children.Add(name);
+                line.Children.Add(where);
+                if (report.Keychain is not null)
+                {
+                    var set = Ui.Small(secret.InKeychain ? "Change…" : "Store…", $"Keep the value of {secret.Name} in the {report.Keychain}");
+                    set.Click += async (_, _) => await AskAndStoreAsync(secret.Name);
+                    Grid.SetColumn(set, 2);
+                    line.Children.Add(set);
+                }
+
+                if (secret.InKeychain)
+                {
+                    var remove = Ui.Small("Remove", $"Take {secret.Name} out of the {report.Keychain}");
+                    remove.Click += async (_, _) =>
+                    {
+                        if (await RemoveSecretAsync(secret.Name))
+                        {
+                            await (SecretsLoaded = LoadAsync());
+                        }
+                    };
+                    Grid.SetColumn(remove, 3);
+                    line.Children.Add(remove);
+                }
+
+                list.Children.Add(line);
+            }
+
+            if (report.Secrets.Count == 0)
+            {
+                list.Children.Add(Note("The code uses no secret() yet."));
+            }
+        }
+
+        async Task AskAndStoreAsync(string? name)
+        {
+            if (name is null)
+            {
+                name = await Dialogs.AskTextAsync(this, "Store a secret", "The name the code reads with secret(\"NAME\"):", "", "Next");
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    return;
+                }
+
+                name = name.Trim();
+                if (!ProjectSecrets.IsName(name))
+                {
+                    _problem.Text = $"'{name}' cannot name a secret: use letters, digits, _ . and -";
+                    return;
+                }
+            }
+
+            string scope = SecretsEnv is { } env ? $" for --env {env}" : "";
+            string? value = await Dialogs.AskTextAsync(this, "Store a secret", $"The value of {name}{scope}. It goes into the keychain and is not shown again.", "", "Store", hidden: true);
+            if (string.IsNullOrEmpty(value))
+            {
+                return;
+            }
+
+            if (await SetSecretAsync(name, value))
+            {
+                await (SecretsLoaded = LoadAsync());
+            }
+        }
+
+        var reload = Ui.Small("Refresh", "Look for secret() in the code again");
+        reload.Click += async (_, _) => await (SecretsLoaded = LoadAsync());
+        SecretsEnvironment.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.Enter)
+            {
+                await (SecretsLoaded = LoadAsync());
+            }
+        };
+        var add = new Button { Content = "Store another secret…", HorizontalAlignment = HorizontalAlignment.Left };
+        add.Click += async (_, _) => await AskAndStoreAsync(null);
+        var environmentRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { new TextBlock { Text = "Environment (--env)", VerticalAlignment = VerticalAlignment.Center }, SecretsEnvironment, reload },
+        };
+        SecretsLoaded = LoadAsync();
+        return new StackPanel
+        {
+            Spacing = 12,
+            Children =
+            {
+                Heading("Secrets"),
+                Note("The secrets the code reads with secret(). sinew looks for a value in environment variables, then .env files, then the keychain. Changes here apply at once; Save is not needed."),
+                environmentRow,
+                status,
+                list,
+                add,
+            },
         };
     }
 

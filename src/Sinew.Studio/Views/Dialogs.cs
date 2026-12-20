@@ -41,11 +41,19 @@ internal static class Dialogs
         return window.ShowDialog<string?>(owner);
     }
 
-    /// <summary>Asks for a line of text, starting from <paramref name="initial"/>; null when cancelled.</summary>
-    public static Task<string?> AskTextAsync(Window owner, string title, string prompt, string initial, string okLabel = "OK")
+    /// <summary>
+    /// Asks for a line of text, starting from <paramref name="initial"/>; null when cancelled. With
+    /// <paramref name="hidden"/> the text shows as dots, for a password or other secret.
+    /// </summary>
+    public static Task<string?> AskTextAsync(Window owner, string title, string prompt, string initial, string okLabel = "OK", bool hidden = false)
     {
         var window = MakeWindow(title);
         var answer = new TextBox { Text = initial, MinWidth = 340 };
+        if (hidden)
+        {
+            answer.PasswordChar = '\u2022';
+        }
+
         var ok = new Button { Content = okLabel, IsDefault = true, MinWidth = 80, HorizontalContentAlignment = HorizontalAlignment.Center };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         ok.Click += (_, _) => window.Close(answer.Text ?? "");

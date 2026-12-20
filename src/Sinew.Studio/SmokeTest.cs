@@ -669,6 +669,36 @@ internal static class SmokeTest
                         string toml = File.ReadAllText(Path.Combine(sales, "sinew.toml"));
                         Check("project settings form saves sinew.toml", saved && toml.Contains("locale = \"pl-PL\"", StringComparison.Ordinal) && !toml.Contains("report", StringComparison.Ordinal) && window.TasksPane.Project?.Tasks.Count == 0,
                             toml.ReplaceLineEndings(" | "));
+
+                        // Secrets: the page lists what secret() the code reads and where each value comes from. The
+                        // keychain is left alone here; a value in .env shows as found.
+                        File.WriteAllText(Path.Combine(sales, "src", "secrets.snw"), "token = secret(\"SMOKE_SECRET\")\n");
+                        var secretsForm = window.OpenProjectSettings(Views.ProjectSettingsWindow.SecretsPage);
+                        if (secretsForm is not null)
+                        {
+                            await secretsForm.SecretsLoaded;
+                            if (secretsForm.Secrets is null)
+                            {
+                                Console.WriteLine("  (secrets page skipped: the sinew in use is too old for sinew secrets check --json)");
+                            }
+                            else
+                            {
+                                bool missing = secretsForm.Secrets.Secrets.Any(x => x.Name == "SMOKE_SECRET" && !x.IsSet);
+                                File.WriteAllText(Path.Combine(sales, ".env"), "SMOKE_SECRET=from-dot-env\n");
+                                secretsForm.ShowPage(Views.ProjectSettingsWindow.SecretsPage);
+                                await secretsForm.SecretsLoaded;
+                                var found = secretsForm.Secrets.Secrets.FirstOrDefault(x => x.Name == "SMOKE_SECRET");
+                                if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } secretsShot)
+                                {
+                                    await Task.Delay(300);
+                                    SaveScreenshot(secretsForm, Path.ChangeExtension(secretsShot, null) + "-project-secrets.png");
+                                }
+
+                                Check("secrets page lists secret() and finds .env", missing && found is { Source: ".env" }, $"missing first {missing}, then {found?.Source ?? "none"}");
+                            }
+
+                            secretsForm.Close();
+                        }
                     }
                 }
             }

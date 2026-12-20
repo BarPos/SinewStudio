@@ -25,6 +25,7 @@ public sealed partial class MainWindow
         yield return Command("Remove a package…", () => PackageAsync("remove"));
         yield return Command("Install the packages (sinew install)", () => PackageAsync("install"));
         yield return Command("Project settings…", () => { OpenProjectSettings(); return Task.CompletedTask; });
+        yield return Command("Secrets…", () => { OpenProjectSettings(ProjectSettingsWindow.SecretsPage); return Task.CompletedTask; });
         yield return Command("Edit sinew.toml as text", EditSettingsAsync);
         yield return Command("Add a task…", () => AddTaskAsync());
         yield return Command("New test…", () => NewTestAsync());
@@ -48,6 +49,7 @@ public sealed partial class MainWindow
             single ? Run("Install the packages", () => PackageAsync("install")) : null,
             null,
             project is not null ? Ui.Item(solution ? "Solution settings…" : "Project settings…", () => OpenProjectSettings()) : null,
+            project is not null ? Ui.Item("Secrets…", () => OpenProjectSettings(ProjectSettingsWindow.SecretsPage)) : null,
             project is not null ? Run("Add a task…", () => AddTaskAsync()) : null,
             single ? Run("New test…", () => NewTestAsync()) : null,
             project is not null ? Run("Edit sinew.toml as text", EditSettingsAsync) : null,
