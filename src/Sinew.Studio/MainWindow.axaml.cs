@@ -1584,7 +1584,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             return;
         }
 
-        var outcome = await RunAsync(ImportCode.For(name, path, _session.BaseDirectory));
+        var outcome = await RunAsync(ImportCode.For(name, path, RunFolder ?? _session.BaseDirectory));
         if (outcome.Success)
         {
             await ViewTableAsync(name);
