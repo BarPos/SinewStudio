@@ -773,6 +773,51 @@ internal static class SmokeTest
                                 }
                             }
                         }
+
+                        // Live: the file in front runs the way sinew watch does; a change to the file it watches
+                        // redraws the pane (text and chart), Pause holds changes back and Stop ends the run.
+                        string feed = Path.Combine(sales, "feed.csv");
+                        File.WriteAllText(feed, "region,amount\nnorth,10\nsouth,5\n");
+                        string liveFile = Path.Combine(sales, "src", "live.snw");
+                        File.WriteAllText(liveFile, "watch \"../feed.csv\" as feed\nlive n = len(feed)\nprint(\"rows now: {n}\")\nshow feed as bars\n");
+                        await window.OpenFileAsync(liveFile);
+                        var livePane = window.LivePane;
+                        bool liveStarted = await livePane.StartAsync();
+                        bool liveFirst = liveStarted && livePane.Output.Contains("rows now: 2", StringComparison.Ordinal) && livePane.State?.Sources is [{ Name: "feed" }];
+                        File.WriteAllText(feed, "region,amount\nnorth,10\nsouth,5\neast,7\n");
+                        File.SetLastWriteTimeUtc(feed, DateTime.UtcNow.AddMinutes(1));
+                        var liveWatch = System.Diagnostics.Stopwatch.StartNew();
+                        while (!livePane.Output.Contains("rows now: 3", StringComparison.Ordinal) && liveWatch.Elapsed < TimeSpan.FromSeconds(10))
+                        {
+                            await Task.Delay(100);
+                        }
+
+                        bool liveRedrawn = livePane.Output.Contains("rows now: 3", StringComparison.Ordinal) && livePane.Header.Contains("feed changed", StringComparison.Ordinal);
+                        Check("live pane runs a file and redraws when its data changes", liveFirst && liveRedrawn && livePane.PictureCount == 1,
+                            $"started {liveStarted}, first {liveFirst}, redrawn {liveRedrawn}, charts {livePane.PictureCount}: {livePane.Header} | {livePane.Output.ReplaceLineEndings(" | ")}");
+                        if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } liveShot)
+                        {
+                            window.ShowTool("Live");
+                            await Task.Delay(500);
+                            SaveScreenshot(window, Path.ChangeExtension(liveShot, null) + "-live.png");
+                        }
+
+                        livePane.TogglePause();
+                        File.WriteAllText(feed, "region,amount\nnorth,10\n");
+                        File.SetLastWriteTimeUtc(feed, DateTime.UtcNow.AddMinutes(2));
+                        await Task.Delay(1800);
+                        bool heldBack = livePane.Output.Contains("rows now: 3", StringComparison.Ordinal) && livePane.Header.Contains("paused", StringComparison.Ordinal);
+                        livePane.TogglePause();
+                        liveWatch.Restart();
+                        while (!livePane.Output.Contains("rows now: 1", StringComparison.Ordinal) && liveWatch.Elapsed < TimeSpan.FromSeconds(10))
+                        {
+                            await Task.Delay(100);
+                        }
+
+                        bool resumed = livePane.Output.Contains("rows now: 1", StringComparison.Ordinal);
+                        livePane.Stop();
+                        Check("live pane pauses, resumes and stops", heldBack && resumed && livePane.Host is null && livePane.Header.Contains("stopped", StringComparison.Ordinal),
+                            $"held {heldBack}, resumed {resumed}: {livePane.Header}");
                     }
                 }
             }

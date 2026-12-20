@@ -73,6 +73,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly TestsView _tests;
     private readonly SnapshotsView _snapshots;
     private readonly DatabasesView _databases;
+    private readonly LiveView _live;
     private readonly ContentControl _editorContent = new();
     private readonly Border _diskBar;
     private readonly TextBlock _diskText;
@@ -230,6 +231,12 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
                 $"Delete the snapshot {snapshot.Name} and the copies of the data it kept? This cannot be undone.", "Delete", "Cancel") == "Delete",
         };
         _snapshots.RunStarted += () => ShowTool("Snapshots");
+        _live = new LiveView
+        {
+            Script = () => _active.Path is { } path && _active.Kind == FileKind.Sinew && !_active.Dirty ? path : null,
+            ProjectFolder = () => _project,
+        };
+        _live.Started += () => ShowTool("Live");
         _databases = new DatabasesView
         {
             RunCode = RunDatabaseCodeAsync,
@@ -407,6 +414,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _tasks.Stop();
         _tests.Stop();
         _snapshots.Stop();
+        _live.Stop();
         _notebookCheck.Stop();
         _watcher?.Dispose();
         _watcher = null;
@@ -985,6 +993,9 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("View", "Show Tests", null, Sync(() => ShowTool("Tests"))),
             Command("View", "Show Snapshots", null, Sync(() => ShowTool("Snapshots"))),
             Command("View", "Show Databases", null, Sync(() => ShowTool("Databases"))),
+            Command("View", "Show Live", null, Sync(() => ShowTool("Live"))),
+            Command("Run", "Run the file live (redraw when its data changes)", null, async () => await _live.StartAsync()),
+            Command("Run", "Stop the live run", null, Sync(_live.Stop)),
             Command("Run", "Run the file with a snapshot of its inputs", null, async () => await _snapshots.TakeAsync()),
             Command("Run", "Run all tests", null, async () => await _tests.RunAsync()),
             Command("Run", "Run the project", null, async () => await _tasks.RunAsync(["run"], "Run the project")),
@@ -1273,12 +1284,13 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         var plotsTool = MakeTool("Plots", "Plots", _plots, "OutputDock");
         var reportsTool = MakeTool("Reports", "Reports", _reports, "OutputDock");
         var helpTool = MakeTool("Help", "Help", _help, "OutputDock");
+        var liveTool = MakeTool("Live", "Live", _live, "OutputDock");
         var outputDock = new ToolDock
         {
             Id = "OutputDock",
             Alignment = Alignment.Right,
             Proportion = 0.6,
-            VisibleDockables = factory.CreateList<IDockable>(plotsTool, reportsTool, helpTool),
+            VisibleDockables = factory.CreateList<IDockable>(plotsTool, reportsTool, liveTool, helpTool),
             ActiveDockable = plotsTool,
         };
 
@@ -1917,6 +1929,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     internal SnapshotsView SnapshotsPane => _snapshots;
 
     internal DatabasesView DatabasesPane => _databases;
+
+    internal LiveView LivePane => _live;
 
     /// <summary>
     /// Runs code from the Databases pane in the console. When the session does not know a database yet (it was added
