@@ -72,6 +72,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly TasksView _tasks;
     private readonly TestsView _tests;
     private readonly SnapshotsView _snapshots;
+    private readonly DatabasesView _databases;
     private readonly ContentControl _editorContent = new();
     private readonly Border _diskBar;
     private readonly TextBlock _diskText;
@@ -229,6 +230,12 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
                 $"Delete the snapshot {snapshot.Name} and the copies of the data it kept? This cannot be undone.", "Delete", "Cancel") == "Delete",
         };
         _snapshots.RunStarted += () => ShowTool("Snapshots");
+        _databases = new DatabasesView
+        {
+            RunCode = RunDatabaseCodeAsync,
+            ViewTable = async name => await ViewTableAsync(name),
+            InsertCode = InsertLine,
+        };
 
         // A bar over the editor for when the open file changes on disk while it has unsaved changes.
         _diskText = new TextBlock { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
@@ -977,6 +984,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("View", "Show Tasks", null, Sync(() => ShowTool("Tasks"))),
             Command("View", "Show Tests", null, Sync(() => ShowTool("Tests"))),
             Command("View", "Show Snapshots", null, Sync(() => ShowTool("Snapshots"))),
+            Command("View", "Show Databases", null, Sync(() => ShowTool("Databases"))),
             Command("Run", "Run the file with a snapshot of its inputs", null, async () => await _snapshots.TakeAsync()),
             Command("Run", "Run all tests", null, async () => await _tests.RunAsync()),
             Command("Run", "Run the project", null, async () => await _tasks.RunAsync(["run"], "Run the project")),
@@ -1241,12 +1249,13 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         var tasksTool = MakeTool("Tasks", "Tasks", _tasks, "ProjectDock");
         var testsTool = MakeTool("Tests", "Tests", _tests, "ProjectDock");
         var snapshotsTool = MakeTool("Snapshots", "Snapshots", _snapshots, "ProjectDock");
+        var databasesTool = MakeTool("Databases", "Databases", _databases, "ProjectDock");
         var projectDock = new ToolDock
         {
             Id = "ProjectDock",
             Alignment = Alignment.Left,
             Proportion = 0.16,
-            VisibleDockables = factory.CreateList<IDockable>(projectTool, tasksTool, testsTool, snapshotsTool),
+            VisibleDockables = factory.CreateList<IDockable>(projectTool, tasksTool, testsTool, snapshotsTool, databasesTool),
             ActiveDockable = projectTool,
         };
 
@@ -1907,6 +1916,54 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     internal SnapshotsView SnapshotsPane => _snapshots;
 
+    internal DatabasesView DatabasesPane => _databases;
+
+    /// <summary>
+    /// Runs code from the Databases pane in the console. When the session does not know a database yet (it was added
+    /// to sinew.toml after the session started), the session starts afresh in the project and the code runs again.
+    /// </summary>
+    private async Task<bool> RunDatabaseCodeAsync(string code)
+    {
+        var outcome = await RunAsync(code);
+        if (outcome.Error?.Contains("unknown database", StringComparison.Ordinal) == true && _project is { } project)
+        {
+            await ReloadSessionAsync(project, "the project's databases changed");
+            outcome = await RunAsync(code);
+        }
+
+        return outcome.Success;
+    }
+
+    /// <summary>Starts the console session afresh in <paramref name="project"/>, so its sinew.toml applies again.</summary>
+    internal async Task ReloadSessionAsync(string project, string why)
+    {
+        try
+        {
+            await _session.ReloadProjectAsync(project);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or FormatException)
+        {
+            SetStatus($"Could not start a new session in {project}: {ex.Message}");
+            return;
+        }
+
+        CloseValueTabs(_dataViews.Keys.Concat(_valueViews.Keys).ToList());
+        await RefreshEnvironmentAsync();
+        _console.WriteOutput($"(new session: {why})\n");
+    }
+
+    /// <summary>Puts <paramref name="line"/> into the file in front, on a line of its own after the caret's line.</summary>
+    private void InsertLine(string line)
+    {
+        var document = _editor.Document;
+        var at = document.GetLineByOffset(_editor.CaretOffset);
+        string text = at.Length == 0 ? line : "\n" + line;
+        int offset = at.Length == 0 ? at.Offset : at.EndOffset;
+        document.Insert(offset, text);
+        _editor.CaretOffset = offset + text.Length;
+        _editor.Focus();
+    }
+
     /// <summary>Shows the project folder in the Files, Tasks and Tests panes.</summary>
     private void ShowProject()
     {
@@ -1915,6 +1972,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _tasks.Show(project);
         _tests.Show(project);
         _snapshots.Show(_project);
+        _databases.Show(_project);
     }
 
     /// <summary>Makes <paramref name="folder"/> the project: the Files pane lists it, and the agent may change files in it.</summary>

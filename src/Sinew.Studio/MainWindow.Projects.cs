@@ -212,6 +212,7 @@ public sealed partial class MainWindow
         window.Saved += () =>
         {
             ShowProject();
+            _ = _databases.RefreshAsync();
             SetStatus($"Saved the settings of {project.Name}");
         };
         window.OpenAsText += () => _ = OpenFileAsync(file);
