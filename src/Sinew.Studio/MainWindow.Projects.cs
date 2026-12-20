@@ -100,6 +100,7 @@ public sealed partial class MainWindow
             Run("New solution…", () => NewSolutionAsync()),
             solution ? Run("Add an existing project to the solution…", AddExistingProjectAsync) : null,
             Run("Open a folder…", OpenFolderAsync),
+            RecentMenu(),
             null,
         };
 

@@ -19,10 +19,23 @@ internal sealed class ConsoleView : DockPanel
     private readonly SelectableTextBlock _transcript;
     private readonly ScrollViewer _scroller;
     private readonly TextBox _input;
-    private readonly List<string> _history = [];
-    private int _historyIndex;
+    private const int HistoryKept = 200;
+    private readonly List<string> _history = App.Options.SmokeTest ? [] : StudioSettings.LoadList("consoleHistory");
+    private int _historyIndex = -1;
     private readonly System.Text.StringBuilder _pending = new();
     private readonly DispatcherTimer _flushTimer;
+
+    /// <summary>The size of the console's text, which follows the editor's zoom.</summary>
+    public double TextSize
+    {
+        get => _transcript.FontSize;
+        set
+        {
+            _transcript.FontSize = value;
+            _transcript.LineHeight = Math.Round(value * 1.45);
+            _input.FontSize = value;
+        }
+    }
 
     public ConsoleView()
     {
@@ -187,7 +200,20 @@ internal sealed class ConsoleView : DockPanel
                 string code = _input.Text ?? "";
                 if (code.Trim().Length > 0)
                 {
-                    _history.Add(code);
+                    if (_history.Count == 0 || _history[^1] != code)
+                    {
+                        _history.Add(code);
+                        if (_history.Count > HistoryKept)
+                        {
+                            _history.RemoveRange(0, _history.Count - HistoryKept);
+                        }
+
+                        if (!App.Options.SmokeTest)
+                        {
+                            StudioSettings.SaveList("consoleHistory", _history);
+                        }
+                    }
+
                     _historyIndex = _history.Count;
                     _input.Text = "";
                     Submitted?.Invoke(this, code);
@@ -195,12 +221,12 @@ internal sealed class ConsoleView : DockPanel
 
                 e.Handled = true;
                 break;
-            case Key.Up when _historyIndex > 0:
+            case Key.Up when (_historyIndex < 0 ? _historyIndex = _history.Count : _historyIndex) > 0:
                 _input.Text = _history[--_historyIndex];
                 _input.CaretIndex = _input.Text.Length;
                 e.Handled = true;
                 break;
-            case Key.Down when _historyIndex < _history.Count:
+            case Key.Down when _historyIndex >= 0 && _historyIndex < _history.Count:
                 _historyIndex++;
                 _input.Text = _historyIndex < _history.Count ? _history[_historyIndex] : "";
                 _input.CaretIndex = _input.Text.Length;
