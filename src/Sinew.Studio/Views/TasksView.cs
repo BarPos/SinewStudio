@@ -196,10 +196,11 @@ internal sealed class TasksView : DockPanel
     /// <summary>Runs the task called <paramref name="name"/>; returns sinew's exit code (-1 when it could not start).</summary>
     public Task<int> RunTaskAsync(string name) => RunAsync(["task", name], $"Task {name}");
 
-    /// <summary>Runs sinew with <paramref name="arguments"/> in the project folder, showing its output.</summary>
-    public async Task<int> RunAsync(IReadOnlyList<string> arguments, string title)
+    /// <summary>Runs sinew with <paramref name="arguments"/> in the project folder (or <paramref name="folder"/>), showing its output.</summary>
+    public async Task<int> RunAsync(IReadOnlyList<string> arguments, string title, string? folder = null)
     {
-        if (Project is null)
+        folder ??= Project?.Folder;
+        if (folder is null)
         {
             return -1;
         }
@@ -220,7 +221,7 @@ internal sealed class TasksView : DockPanel
         int code;
         try
         {
-            code = await SinewRunner.RunAsync(arguments, Project.Folder, Append, cancel.Token);
+            code = await SinewRunner.RunAsync(arguments, folder, Append, cancel.Token);
             _status.Text = code == 0 ? $"{title}: done" : $"{title}: failed (exit code {code})";
         }
         catch (OperationCanceledException)

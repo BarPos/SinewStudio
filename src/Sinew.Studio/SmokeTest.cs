@@ -700,6 +700,51 @@ internal static class SmokeTest
                             secretsForm.Close();
                         }
 
+                        // Solution settings reach the member: the form shows the solution's values under the ones the
+                        // project leaves empty, and the console follows the project of the file it runs from the editor.
+                        {
+                            var memberForm = window.OpenProjectSettings(Views.ProjectSettingsWindow.SettingsPage);
+                            var timezone = Projects.SettingField.All.Single(f => f.Table == "settings" && f.Key == "timezone");
+                            bool inherits = memberForm?.Values is { Solution.Name: "shop" } values && values.Inherited.GetValueOrDefault(timezone) == "UTC" && values.Values[timezone] == "";
+                            if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } inheritShot && memberForm is not null)
+                            {
+                                await Task.Delay(400);
+                                SaveScreenshot(memberForm, Path.ChangeExtension(inheritShot, null) + "-inherited-settings.png");
+                            }
+
+                            memberForm?.Close();
+                            Check("project settings show the solution's values", inherits, memberForm is null ? "no form" : string.Join(", ", memberForm.Values.Inherited.Select(p => $"{p.Key.Key}={p.Value}")));
+
+                            File.WriteAllText(Path.Combine(shop, "sinew.toml"), File.ReadAllText(Path.Combine(shop, "sinew.toml")).Replace("timezone = \"UTC\"", "timezone = \"Asia/Tokyo\"", StringComparison.Ordinal));
+                            window.OpenFolder(shop);
+                            await window.ProjectSwitch.WaitAsync(TimeSpan.FromSeconds(30));
+                            string zoneScript = Path.Combine(sales, "src", "zone.snw");
+                            File.WriteAllText(zoneScript, "project_dir()\n");
+                            await window.OpenFileAsync(zoneScript);
+                            var zoneRun = await window.RunFromEditorAsync(window.Editor.Text);
+                            string? label = window.ProjectButtonLabel;
+                            Check("the console follows the member project of the file", zoneRun.Success && window.Session.ProjectDirectory == sales && window.Session.SolutionDirectory == shop && label == "shop › sales",
+                                $"{zoneRun.Error ?? zoneRun.Display} session {window.Session.ProjectDirectory}, button '{label}'");
+
+                            window.ProjectButtonClick();
+                            var projectMenu = window.ProjectFlyout!;
+                            var firstItem = projectMenu.Items.OfType<Avalonia.Controls.MenuItem>().FirstOrDefault();
+                            await WaitUntilAsync(() => firstItem is not null && firstItem.Bounds.Width > 50);
+                            bool memberItem = projectMenu.Items.OfType<Avalonia.Controls.MenuItem>().Any(i => i.Header as string == "Project sales" && i.Items.Count >= 3);
+                            Check("the Project menu lists the solution's projects", projectMenu.IsOpen && memberItem && firstItem!.Bounds.Width > 50,
+                                string.Join(", ", projectMenu.Items.OfType<Avalonia.Controls.MenuItem>().Select(i => i.Header)));
+                            if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } menuShot)
+                            {
+                                await Task.Delay(300);
+                                SaveScreenshot(window, Path.ChangeExtension(menuShot, null) + "-project-menu.png");
+                            }
+
+                            projectMenu.Hide();
+                            File.Delete(zoneScript);
+                            window.OpenFolder(sales);
+                            await window.ProjectSwitch.WaitAsync(TimeSpan.FromSeconds(30));
+                        }
+
                         // Snapshots: a snapshot of a report, a replay on the kept data after the file changed, and a
                         // comparison of the report on today's data with the snapshot's.
                         File.WriteAllText(Path.Combine(sales, "data.csv"), "id,amount\n1,10\n2,20\n");

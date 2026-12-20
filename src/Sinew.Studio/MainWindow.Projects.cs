@@ -31,29 +31,129 @@ public sealed partial class MainWindow
         yield return Command("New test…", () => NewTestAsync());
     }
 
-    /// <summary>The Tasks pane's Manage menu, fitted to the folder that is open.</summary>
+    /// <summary>What the toolbar's Project button says, for the smoke test.</summary>
+    internal string? ProjectButtonLabel => ProjectButtonText.Text;
+
+    /// <summary>Clicks the toolbar's Project button, for the smoke test.</summary>
+    internal void ProjectButtonClick() => ProjectButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+
+    /// <summary>The toolbar's Project menu, for the smoke test.</summary>
+    internal MenuFlyout? ProjectFlyout { get; private set; }
+
+    /// <summary>
+    /// The solution the open project belongs to (the nearest sinew.toml above it, when that is a solution listing
+    /// it), or null.
+    /// </summary>
+    internal SinewProject? ParentSolution
+        => OpenProject is { IsSolution: false } project
+            && Directory.GetParent(project.Folder) is { } parent
+            && SinewProject.ProjectFolderOf(parent.FullName) is null
+            && FindSolutionAbove(project.Folder) is { } solution
+            && solution.Members.Any(m => SamePath(Path.Combine(solution.Folder, m), project.Folder))
+                ? solution
+                : null;
+
+    private static SinewProject? FindSolutionAbove(string folder)
+    {
+        for (var dir = new DirectoryInfo(folder).Parent; dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, SinewProject.FileName)))
+            {
+                return SinewProject.Load(dir.FullName) is { IsSolution: true } solution ? solution : null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Shows on the toolbar's Project button what is open: the solution, the project, or both when the console
+    /// works in a member of the open solution.
+    /// </summary>
+    private void ShowProjectName()
+    {
+        var open = OpenProject;
+        string? session = _session.ProjectDirectory is { } folder ? SinewProject.Load(folder)?.Name ?? Path.GetFileName(folder) : null;
+        ProjectButtonText.Text = open switch
+        {
+            null => _project is null ? "No project" : Path.GetFileName(_project),
+            { IsSolution: true } when session is not null => $"{open.Name} › {session}",
+            { IsSolution: true } => $"{open.Name} (solution)",
+            _ => ParentSolution is { } solution ? $"{solution.Name} › {open.Name}" : open.Name,
+        };
+        ToolTip.SetTip(ProjectButton, open is { IsSolution: true } && session is not null
+            ? $"The solution {open.Name}; the console works in its project {session} (the project of the file you ran last)"
+            : "The open project or solution: new projects, members, settings and packages");
+    }
+
+    /// <summary>The Project menu (toolbar) and the Tasks pane's Manage menu, fitted to the folder that is open.</summary>
     private MenuItem?[] ManageMenuItems()
     {
         var project = OpenProject;
         bool solution = project is { IsSolution: true };
         bool single = project is { IsSolution: false };
+        var parent = single ? ParentSolution : null;
         MenuItem Run(string title, Func<Task> run, bool enabled = true) => Ui.Item(title, () => _ = run(), enabled: enabled);
-        return
-        [
+        var items = new List<MenuItem?>
+        {
             Run(solution ? "New project in this solution…" : "New project…", () => NewProjectAsync()),
             Run("New solution…", () => NewSolutionAsync()),
-            solution ? Run("Add a project to the solution…", AddExistingProjectAsync) : null,
+            solution ? Run("Add an existing project to the solution…", AddExistingProjectAsync) : null,
+            Run("Open a folder…", OpenFolderAsync),
             null,
+        };
+
+        if (project is { IsSolution: true } open)
+        {
+            foreach (string member in open.Members)
+            {
+                items.Add(MemberMenu(open, member));
+            }
+
+            items.Add(null);
+        }
+
+        items.AddRange(
+        [
             single ? Run("Add a package…", () => PackageAsync("add")) : null,
             single ? Run("Remove a package…", () => PackageAsync("remove")) : null,
             single ? Run("Install the packages", () => PackageAsync("install")) : null,
             null,
             project is not null ? Ui.Item(solution ? "Solution settings…" : "Project settings…", () => OpenProjectSettings()) : null,
+            parent is not null ? Ui.Item($"Settings of the solution {parent.Name}…", () => OpenProjectSettings(folder: parent.Folder)) : null,
+            parent is not null ? Run($"Open the solution {parent.Name}", () => { OpenFolder(parent.Folder); return Task.CompletedTask; }) : null,
             project is not null ? Ui.Item("Secrets…", () => OpenProjectSettings(ProjectSettingsWindow.SecretsPage)) : null,
             project is not null ? Run("Add a task…", () => AddTaskAsync()) : null,
             single ? Run("New test…", () => NewTestAsync()) : null,
             project is not null ? Run("Edit sinew.toml as text", EditSettingsAsync) : null,
-        ];
+        ]);
+        return [.. items];
+    }
+
+    /// <summary>A submenu for one member of the open solution: open its entry, its settings, or take it out.</summary>
+    private MenuItem MemberMenu(SinewProject solution, string member)
+    {
+        string folder = Path.GetFullPath(Path.Combine(solution.Folder, member));
+        var project = SinewProject.Load(folder);
+        bool exists = project is not null && File.Exists(Path.Combine(folder, SinewProject.FileName));
+        var menu = new MenuItem { Header = exists ? $"Project {project!.Name}" : $"Project {member} (missing)" };
+        var entry = project?.Entry is { } e ? Path.Combine(folder, e) : null;
+        Ui.Fill(menu,
+        [
+            entry is not null && File.Exists(entry) ? Ui.Item($"Open {Path.GetFileName(entry)}", () => _ = OpenFileAsync(entry)) : null,
+            exists ? Ui.Item("Settings…", () => OpenProjectSettings(folder: folder)) : null,
+            exists ? Ui.Item("Run its entry (sinew run)", () => _ = RunMemberAsync(folder, project!.Name)) : null,
+            null,
+            Ui.Item("Remove from the solution", () => _ = SetMemberAsync(folder, member: false)),
+        ]);
+        return menu;
+    }
+
+    /// <summary>Runs <c>sinew run</c> in a member's folder, in the Tasks pane.</summary>
+    private async Task RunMemberAsync(string folder, string name)
+    {
+        ShowTool("Tasks");
+        await _tasks.RunAsync(["run"], $"Run {name}", folder);
     }
 
     /// <summary>
@@ -190,21 +290,30 @@ public sealed partial class MainWindow
 
     private ProjectSettingsWindow? _projectSettings;
 
-    /// <summary>Opens the settings form of the open project or solution, on <paramref name="page"/>.</summary>
-    internal ProjectSettingsWindow? OpenProjectSettings(string page = ProjectSettingsWindow.General)
+    /// <summary>
+    /// Opens the settings form of the open project or solution, or of the project or solution in
+    /// <paramref name="folder"/>, on <paramref name="page"/>.
+    /// </summary>
+    internal ProjectSettingsWindow? OpenProjectSettings(string page = ProjectSettingsWindow.General, string? folder = null)
     {
-        if (OpenProject is not { } project)
+        var project = folder is null ? OpenProject : SinewProject.Load(folder);
+        if (project is null || !File.Exists(Path.Combine(project.Folder, SinewProject.FileName)))
         {
-            SetStatus("The open folder has no sinew.toml: make a project first (Tasks, Manage, New project)");
+            SetStatus("The open folder has no sinew.toml: make a project first (Project, New project)");
             return null;
         }
 
         string file = Path.Combine(project.Folder, SinewProject.FileName);
         if (_projectSettings is { } open)
         {
-            open.ShowPage(page);
-            open.Activate();
-            return open;
+            if (SamePath(open.FilePath, file))
+            {
+                open.ShowPage(page);
+                open.Activate();
+                return open;
+            }
+
+            open.Close();
         }
 
         var window = _projectSettings = new ProjectSettingsWindow(file, page);
@@ -214,9 +323,26 @@ public sealed partial class MainWindow
             ShowProject();
             _ = _databases.RefreshAsync();
             SetStatus($"Saved the settings of {project.Name}");
+            // The console session keeps the settings it started with: start it afresh when they changed for it.
+            if (_session.ProjectDirectory is null ? project.IsSolution && SamePath(project.Folder, _project ?? "") : SamePath(project.Folder, _session.ProjectDirectory)
+                || (project.IsSolution && _session.SolutionDirectory is { } s && SamePath(project.Folder, s)))
+            {
+                _ = ReloadSessionAsync(_session.ProjectDirectory ?? project.Folder, "the settings changed");
+            }
         };
         window.OpenAsText += () => _ = OpenFileAsync(file);
-        window.Closed += (_, _) => _projectSettings = null;
+        window.JoinedSolution += solution =>
+        {
+            ShowProject();
+            SetStatus($"Added {project.Name} to the solution {solution}; its settings now apply where {project.Name} sets none");
+        };
+        window.Closed += (_, _) =>
+        {
+            if (_projectSettings == window)
+            {
+                _projectSettings = null;
+            }
+        };
         window.Show(this);
         return window;
     }
@@ -226,7 +352,7 @@ public sealed partial class MainWindow
     {
         if (OpenProject is not { } project)
         {
-            SetStatus("The open folder has no sinew.toml: make a project first (Tasks, Manage, New project)");
+            SetStatus("The open folder has no sinew.toml: make a project first (Project, New project)");
             return false;
         }
 

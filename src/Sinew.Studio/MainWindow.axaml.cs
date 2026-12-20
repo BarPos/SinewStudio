@@ -365,11 +365,19 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             }
             else
             {
-                await RunAsync(_editor.Text);
+                await RunFromEditorAsync(_editor.Text);
             }
         };
         OpenButton.Click += async (_, _) => await OpenAsync();
         OpenFolderButton.Click += async (_, _) => await OpenFolderAsync();
+        var projectMenu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        // Filled before it opens: items added while a menu opens are not shown.
+        ProjectButton.Click += (_, _) =>
+        {
+            Ui.Fill(projectMenu, ManageMenuItems());
+            projectMenu.ShowAt(ProjectButton);
+        };
+        ProjectFlyout = projectMenu;
         SettingsButton.Click += (_, _) => OpenSettings(SettingsWindow.General);
         _agent.SettingsRequested += () => OpenSettings(SettingsWindow.Agent);
         SaveButton.Click += async (_, _) => await SaveAsync(saveAs: false);
@@ -1200,7 +1208,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         }
         else
         {
-            await RunAsync(_editor.Text);
+            await RunFromEditorAsync(_editor.Text);
         }
     }
 
@@ -1545,6 +1553,24 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     /// else the project folder, else the folder the session started in.
     /// </summary>
     internal string? RunFolder => _active.Path is { } path ? Path.GetDirectoryName(path) : _project;
+
+    /// <summary>
+    /// Runs code from the file in front. When that file is in another project of the open folder than the session's
+    /// (another member of the open solution), the session moves to that project first, so the project's settings,
+    /// with the solution's under them, apply as they do with sinew run.
+    /// </summary>
+    internal async Task<RunOutcome> RunFromEditorAsync(string code)
+    {
+        if (_active.Path is { } path && _project is { } open && Inside(path, open) && Path.GetDirectoryName(path) is { } folder
+            && !SameProject(Projects.SinewProject.ProjectFolderOf(folder), _session.ProjectDirectory))
+        {
+            await UseProjectAsync(folder);
+        }
+
+        return await RunAsync(code);
+    }
+
+    private static bool SameProject(string? a, string? b) => a is null || b is null ? a == b : SamePath(a, b);
 
     /// <summary>Runs code in the console session and shows what it produced in the panes.</summary>
     internal async Task<RunOutcome> RunAsync(string code)
@@ -2051,6 +2077,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _databases.Show(_project);
         _git.Show(_project);
         _packages.Show(_project);
+        ShowProjectName();
     }
 
     /// <summary>Makes <paramref name="folder"/> the project: the Files pane lists it, and the agent may change files in it.</summary>
@@ -2091,6 +2118,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         await RefreshEnvironmentAsync();
         string where = _session.ProjectDirectory is { } project ? $"the project {Path.GetFileName(project)}" : folder;
         _console.WriteOutput($"(new session for {where})\n");
+        ShowProjectName();
     }
 
     private async Task OpenFolderAsync()
@@ -2266,7 +2294,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     internal async Task RunCellAsync(CellView cell)
     {
         cell.BeginRun();
-        var outcome = await RunAsync(cell.Source);
+        var outcome = await RunFromEditorAsync(cell.Source);
         cell.ShowOutcome(outcome, ++_cellRuns);
     }
 
@@ -2338,7 +2366,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             }
         }
 
-        await RunAsync(code);
+        await RunFromEditorAsync(code);
     }
 
     private async void OnEditorKeyDown(object? sender, KeyEventArgs e)

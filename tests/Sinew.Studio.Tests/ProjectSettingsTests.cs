@@ -67,4 +67,61 @@ public sealed class ProjectSettingsTests
 
         Assert.Equal("[solution]\nname = \"shop2\"\nmembers = [\"sales\", \"stock\"]\n", settings.Write());
     }
+
+    [Fact]
+    public void A_member_project_sees_the_solution_values_it_does_not_set()
+    {
+        string dir = Directory.CreateTempSubdirectory("studio-settings-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "sinew.toml"), "[solution]\nname = \"shop\"\nmembers = [\"sales\", \"stock\"]\n\n[settings]\ntimezone = \"Asia/Tokyo\"\nlocale = \"pl-PL\"\n");
+            Directory.CreateDirectory(Path.Combine(dir, "sales"));
+            Directory.CreateDirectory(Path.Combine(dir, "stock"));
+            Directory.CreateDirectory(Path.Combine(dir, "loose"));
+            string sales = Path.Combine(dir, "sales", "sinew.toml");
+            File.WriteAllText(sales, "[project]\nname = \"sales\"\n\n[settings]\ntimezone = \"UTC\"\n");
+            File.WriteAllText(Path.Combine(dir, "stock", "sinew.toml"), "[project]\nname = \"stock\"\n");
+            File.WriteAllText(Path.Combine(dir, "loose", "sinew.toml"), "[project]\nname = \"loose\"\n");
+
+            var member = ProjectSettings.Read(File.ReadAllText(sales), sales);
+            Assert.Equal("shop", member.Solution?.Name);
+            Assert.Equal("Asia/Tokyo", member.Inherited[Field("settings", "timezone")]);
+            Assert.Equal("UTC", member.Values[Field("settings", "timezone")]);
+            Assert.Equal("pl-PL", member.Inherited[Field("settings", "locale")]);
+            Assert.Equal("", member.Values[Field("settings", "locale")]);
+
+            string loose = Path.Combine(dir, "loose", "sinew.toml");
+            var outside = ProjectSettings.Read(File.ReadAllText(loose), loose);
+            Assert.Null(outside.Solution);
+            Assert.Equal("shop", outside.UnlistedIn?.Name);
+            Assert.Empty(outside.Inherited);
+
+            string solutionFile = Path.Combine(dir, "sinew.toml");
+            var solution = ProjectSettings.Read(File.ReadAllText(solutionFile), solutionFile);
+            Assert.Equal(["sales"], solution.SetByMembers[Field("settings", "timezone")]);
+            Assert.False(solution.SetByMembers.ContainsKey(Field("settings", "locale")));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_project_folder_of_a_script_is_the_nearest_project_not_a_solution()
+    {
+        string dir = Directory.CreateTempSubdirectory("studio-settings-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "sinew.toml"), "[solution]\nname = \"shop\"\nmembers = [\"sales\"]\n");
+            Directory.CreateDirectory(Path.Combine(dir, "sales", "src"));
+            File.WriteAllText(Path.Combine(dir, "sales", "sinew.toml"), "[project]\nname = \"sales\"\n");
+            Assert.Equal(Path.Combine(dir, "sales"), SinewProject.ProjectFolderOf(Path.Combine(dir, "sales", "src")));
+            Assert.Null(SinewProject.ProjectFolderOf(dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
 }

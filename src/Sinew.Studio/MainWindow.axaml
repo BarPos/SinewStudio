@@ -33,6 +33,9 @@
           <Button x:Name="OpenFolderButton" Classes="tool" ToolTip.Tip="Open a folder as the project (Ctrl+Shift+O)">
             <StackPanel Orientation="Horizontal" Spacing="6"><PathIcon Data="{StaticResource IconFolder}" /><TextBlock Text="Folder" /></StackPanel>
           </Button>
+          <Button x:Name="ProjectButton" Classes="tool" ToolTip.Tip="The open project or solution: new projects, members, settings and packages">
+            <StackPanel Orientation="Horizontal" Spacing="6"><PathIcon Data="{StaticResource IconSettings}" /><TextBlock x:Name="ProjectButtonText" Text="Project" MaxWidth="260" TextTrimming="CharacterEllipsis" /><TextBlock Text="▾" /></StackPanel>
+          </Button>
           <Button x:Name="SaveButton" Classes="tool" ToolTip.Tip="Save, formatted (Ctrl+S; Ctrl+Shift+S saves as)">
             <StackPanel Orientation="Horizontal" Spacing="6"><PathIcon Data="{StaticResource IconSave}" /><TextBlock Text="Save" /></StackPanel>
           </Button>
