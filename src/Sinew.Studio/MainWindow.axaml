@@ -59,6 +59,7 @@
       <DockPanel>
         <TextBlock x:Name="VersionText" DockPanel.Dock="Right" />
         <TextBlock x:Name="ProblemsText" DockPanel.Dock="Right" Margin="0,0,18,0" />
+        <TextBlock x:Name="CaretText" DockPanel.Dock="Right" Margin="0,0,18,0" />
         <StackPanel Orientation="Horizontal" Spacing="8">
           <Ellipse x:Name="StatusDot" Classes="status-dot" />
           <TextBlock x:Name="StatusText" Classes="status-main" TextTrimming="CharacterEllipsis" />

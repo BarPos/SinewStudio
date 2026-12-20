@@ -39,6 +39,39 @@ internal static class StudioSettings
         }
     }
 
+    /// <summary>A list kept in settings.json, such as the recent folders; empty when none was saved.</summary>
+    public static List<string> LoadList(string key)
+    {
+        try
+        {
+            string path = Agents.AgentSettings.SettingsPath;
+            return File.Exists(path) && JsonNode.Parse(File.ReadAllText(path))?[key] is JsonArray array
+                ? [.. array.OfType<JsonValue>().Select(v => v.TryGetValue(out string? text) ? text : null).OfType<string>()]
+                : [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>Saves a list under <paramref name="key"/>.</summary>
+    public static void SaveList(string key, IEnumerable<string> values)
+    {
+        try
+        {
+            string path = Agents.AgentSettings.SettingsPath;
+            JsonObject settings = File.Exists(path) && JsonNode.Parse(File.ReadAllText(path)) is JsonObject existing ? existing : [];
+            settings[key] = new JsonArray([.. values.Select(v => (JsonNode?)JsonValue.Create(v))]);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, settings.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            // Kept for this run only.
+        }
+    }
+
     /// <summary>The theme to start with: the variable, else the saved choice, else the system's.</summary>
     public static string Theme
         => (Environment.GetEnvironmentVariable(ThemeVariable) is { Length: > 0 } chosen ? chosen : Load("theme"))?.ToLowerInvariant() is { } id && StudioThemes.Find(id) is not null

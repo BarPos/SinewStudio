@@ -555,6 +555,29 @@ internal static class SmokeTest
                 editorMenu.Close();
             }
 
+            {
+                // Comforts: find, go to line, line and column, zoom, save all.
+                string comfortFile = Path.Combine(folder, "comfort.snw");
+                File.WriteAllText(comfortFile, "a = 1\nb = 2\nfind_me = 3\n");
+                await window.OpenFileAsync(comfortFile);
+                window.Editor.Select(window.Editor.Text.IndexOf("find_me", StringComparison.Ordinal), "find_me".Length);
+                window.OpenSearch(replace: false);
+                bool found = window.Search is { IsClosed: false, SearchPattern: "find_me" };
+                window.Search?.Close();
+                await window.GoToLineAsync("2:3");
+                await Task.Delay(100);
+                bool moved = window.Editor.TextArea.Caret.Line == 2 && window.Editor.TextArea.Caret.Column == 3 && window.CaretPosition.Text?.StartsWith("Ln 2, Col 3", StringComparison.Ordinal) == true;
+                double size = window.Editor.FontSize;
+                window.Zoom(+1);
+                bool zoomed = window.Editor.FontSize == size + 1;
+                window.Zoom(0);
+                window.Editor.Document.Insert(0, "# changed\n");
+                bool unsaved = window.UnsavedFiles().Any(f => f.Path == comfortFile);
+                bool savedAll = await window.SaveAllAsync([comfortFile]) && File.ReadAllText(comfortFile).StartsWith("# changed", StringComparison.Ordinal) && !window.UnsavedFiles().Any(f => f.Path == comfortFile);
+                Check("find, go to line, zoom and save all", found && moved && zoomed && unsaved && savedAll,
+                    $"found {found}, moved {moved} ({window.CaretPosition.Text}), zoomed {zoomed}, unsaved {unsaved}, saved {savedAll}");
+            }
+
             // Clear all asks first; answering Remove all empties the session.
             var clearing = window.ClearEnvironmentAsync(confirm: true);
             await WaitUntilAsync(() => Views.Dialogs.Pending is not null);

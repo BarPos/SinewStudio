@@ -384,6 +384,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         FormatButton.Click += async (_, _) => await FormatAsync();
         StopButton.Click += (_, _) => CancelRun();
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
+        SetUpComforts();
         Commands = BuildCommands();
         SetUpEditorMenu();
         Palette.FileChosen += OpenFromFilesAsync;
@@ -396,6 +397,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         SetStatus("Ready");
         UpdateTitle();
         Opened += async (_, _) => await StartLanguageServerAsync();
+        Opened += async (_, _) => await ReopenLastAsync();
         Opened += async (_, _) =>
         {
             // A while after start, so the check never slows opening; the smoke test checks against its own server.
@@ -425,6 +427,12 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         }
 
         e.Cancel = true;
+        if (_cleanUp is null && !await ConfirmCloseAsync())
+        {
+            return;
+        }
+
+        RememberOpenFiles();
         await CleanUpAsync();
         _closeAfterCleanUp = true;
         Close();
@@ -715,6 +723,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     /// <summary>Drops a closed tab's file; when it was the one shown, the editor moves to another tab (or a new file).</summary>
     private async Task ForgetFileAsync(OpenFile closed)
     {
+        RememberClosed(closed);
         if (_closingConfirmed == closed)
         {
             _closingConfirmed = null;
@@ -1058,6 +1067,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         }
 
         list.AddRange(ProjectCommands());
+        list.AddRange(ComfortCommands());
         _defaultCommands = list;
         return Keymaps.Keymap.Apply(list, Keymaps.Keymap.LoadPreset(), Keymaps.Keymap.LoadOwn());
     }
@@ -2084,6 +2094,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     internal void OpenFolder(string folder)
     {
         _project = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        RememberFolder(_project);
         ShowProject();
         Watch();
         SetStatus($"Opened the folder {_project}" + (_agent.Session is null ? "" : "; reconnect the agent to work there"));
