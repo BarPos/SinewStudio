@@ -13,8 +13,9 @@ internal static class SinewRunner
     /// <summary>
     /// Runs <c>sinew</c> with <paramref name="arguments"/> in <paramref name="folder"/>, calling <paramref name="line"/>
     /// for every line it prints (on a worker thread), and returns its exit code. Cancelling kills it and its children.
+    /// <paramref name="input"/>, when given, is written to its standard input (a secret's value, never an argument).
     /// </summary>
-    public static async Task<int> RunAsync(IReadOnlyList<string> arguments, string folder, Action<string> line, CancellationToken cancel)
+    public static async Task<int> RunAsync(IReadOnlyList<string> arguments, string folder, Action<string> line, CancellationToken cancel, string? input = null)
     {
         string sinew = SinewLocator.Find()
             ?? throw new FileNotFoundException("sinew was not found next to Studio or on the PATH");
@@ -51,6 +52,11 @@ internal static class SinewRunner
             }
         };
         process.Start();
+        if (input is not null)
+        {
+            await process.StandardInput.WriteAsync(input);
+        }
+
         process.StandardInput.Close();
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
