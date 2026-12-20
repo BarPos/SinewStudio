@@ -37,6 +37,7 @@ internal static class Keymap
             ["Go: Go to file…"] = "Ctrl+.",
             ["Run: Run all tests"] = "Ctrl+Shift+T",
             ["Run: Run the project"] = "Ctrl+Shift+B",
+            ["Edit: Rename the name…"] = "Ctrl+Alt+Shift+M",
         },
         [VsCode] = new(StringComparer.Ordinal)
         {

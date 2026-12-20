@@ -13,7 +13,7 @@ Download Studio from the [releases](https://github.com/BarPos/SinewStudio/releas
 ## What works now
 
 - An editor with Sinew syntax colours, from the same TextMate grammar as the VS Code extension.
-- Errors and warnings underlined as you type, completion, hover and Format (**Shift+Alt+F**), from `sinew lsp`, the language server the VS Code extension uses. The status bar counts the problems.
+- Errors and warnings underlined as you type, completion, hover and Format (**Shift+Alt+F**), from `sinew lsp`, the language server the VS Code extension uses. The status bar counts the problems. When the cursor rests on a name the file binds, every place of it is marked (where it is bound more strongly). **F2** renames it everywhere in the file as one undo step, **F12** goes to where it is bound and **Shift+F12** lists every place to jump to; these need a sinew with rename support (sinew lsp from PR #37 on).
 - **Ctrl+N** starts a new file, **Ctrl+O** opens files, **Ctrl+S** saves the one in front (Sinew scripts are formatted), **Ctrl+Shift+S** saves it under another name.
 - Every file opens in a tab of its own, next to the others, and keeps its text, cursor, undo history and unsaved changes while you work in another tab. Closing a tab with unsaved changes asks whether to save first. Opening a file that is already open goes to its tab.
 - Any text file opens: CSV, JSON, TOML, YAML, SQL and others, highlighted when a grammar fits. Markdown (`.md`) shows a live preview beside the editor, as VS Code does; its links open other files and its `sinew` code blocks have a Run button. Files that are not text, such as pictures and spreadsheets, are not opened in the editor, and only Sinew scripts and notebooks run.

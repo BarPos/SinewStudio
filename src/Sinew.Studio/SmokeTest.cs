@@ -161,6 +161,25 @@ internal static class SmokeTest
                 }
 
                 Check("errors as you type", window.Language.Diagnostics.Any(d => d.IsError), window.Language.Diagnostics.FirstOrDefault(d => d.IsError)?.Message ?? "none");
+
+                if (window.Language.CanRename)
+                {
+                    // Names the file binds: the places of the one under the cursor are marked, listed, and renamed together.
+                    window.Editor.Text = "rate = 2\nprint(rate * 3)\nrate = rate + 1\n";
+                    window.Editor.CaretOffset = window.Editor.Text.IndexOf("rate * 3", StringComparison.Ordinal) + 1;
+                    var places = await window.FindReferencesAsync(showMenu: false);
+                    bool marked = await WaitUntilAsync(() => window.Language.Highlighted.Count == 4);
+                    Check("find references", places.Count == 4 && places.Count(p => p.IsBinding) == 2 && marked, $"{places.Count} places, {window.Language.Highlighted.Count} marked");
+                    int renamedPlaces = await window.RenameSymbolAsync("price");
+                    Check("rename a name", renamedPlaces == 4 && window.Editor.Text == "price = 2\nprint(price * 3)\nprice = price + 1\n", window.Editor.Text.ReplaceLineEndings(" | "));
+                    window.Editor.CaretOffset = window.Editor.Text.LastIndexOf("price", StringComparison.Ordinal);
+                    await window.Language.GoToDefinitionAsync();
+                    Check("go to definition", window.Editor.CaretOffset == window.Editor.Text.IndexOf("price = price", StringComparison.Ordinal), $"caret at {window.Editor.CaretOffset}");
+                }
+                else
+                {
+                    Console.WriteLine("info  rename and references: this sinew is too old");
+                }
             }
             else
             {

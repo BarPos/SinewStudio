@@ -16,6 +16,9 @@ internal sealed class LanguageFeatures : IAsyncDisposable
 {
     private readonly TextEditor _editor;
     private readonly DiagnosticRenderer _renderer = new();
+    private readonly SymbolHighlighter _symbols = new();
+    private readonly DispatcherTimer _caretTimer;
+    private int _symbolRequest;
     private readonly DispatcherTimer _changeTimer;
     private LanguageClient? _client;
     private CompletionWindow? _completion;
@@ -30,6 +33,22 @@ internal sealed class LanguageFeatures : IAsyncDisposable
         _editor = editor;
         _uri = uri;
         _editor.TextArea.TextView.BackgroundRenderers.Add(_renderer);
+        _editor.TextArea.TextView.BackgroundRenderers.Add(_symbols);
+        _caretTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(350), DispatcherPriority.Background, async (_, _) =>
+        {
+            _caretTimer!.Stop();
+            await HighlightAtCaretAsync();
+        });
+        _editor.TextArea.Caret.PositionChanged += (_, _) =>
+        {
+            if (_symbols.Places.Count > 0)
+            {
+                ClearHighlight();
+            }
+
+            _caretTimer.Stop();
+            _caretTimer.Start();
+        };
         _changeTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, async (_, _) => await FlushChangesAsync());
         // Each open file has its own document; the editor shows one at a time.
         EventHandler changed = (_, _) =>
@@ -52,6 +71,8 @@ internal sealed class LanguageFeatures : IAsyncDisposable
             {
                 now.TextChanged += changed;
             }
+
+            ClearHighlight();
         };
         _editor.TextArea.TextEntered += OnTextEntered;
         _editor.TextArea.TextView.PointerHover += OnPointerHover;
@@ -68,6 +89,9 @@ internal sealed class LanguageFeatures : IAsyncDisposable
     public IReadOnlyList<EditorDiagnostic> Diagnostics => _renderer.Diagnostics;
 
     public bool IsConnected => _client is { IsRunning: true };
+
+    /// <summary>Whether the language server can rename, find references and go to definition.</summary>
+    public bool CanRename => _client is { IsRunning: true, CanRename: true };
 
     /// <summary>Whether the completion list is open.</summary>
     public bool IsCompletionOpen => _completion is not null;
@@ -227,6 +251,140 @@ internal sealed class LanguageFeatures : IAsyncDisposable
 
         _editor.CaretOffset = Math.Min(caret, _editor.Document.TextLength);
         return true;
+    }
+
+    /// <summary>The places of the name under the cursor that the file binds; empty for anything else.</summary>
+    public async Task<IReadOnlyList<SymbolPlace>> PlacesAtCaretAsync()
+    {
+        if (_client is not { IsRunning: true } client || _uri is not { } uri)
+        {
+            return [];
+        }
+
+        await FlushChangesAsync();
+        string text = _editor.Text;
+        var position = TextPositions.PositionOf(text, _editor.CaretOffset);
+        IReadOnlyList<(LspRange Range, bool IsWrite)> found = [];
+        try
+        {
+            found = await client.HighlightAsync(uri, position);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or LspException or OperationCanceledException)
+        {
+            // An older sinew has no highlights, and a file that does not parse has none: nothing to mark.
+        }
+
+        return [.. found.Select(f => Place(text, f.Range, f.IsWrite)).OrderBy(p => p.Start)];
+    }
+
+    /// <summary>Moves the cursor to where the name under it is bound. Returns false when there is no such place.</summary>
+    public async Task<bool> GoToDefinitionAsync()
+    {
+        if (_client is not { IsRunning: true } client || _uri is not { } uri)
+        {
+            return false;
+        }
+
+        await FlushChangesAsync();
+        string text = _editor.Text;
+        LspRange? range = null;
+        await Quietly(async () => range = await client.DefinitionAsync(uri, TextPositions.PositionOf(text, _editor.CaretOffset)));
+        if (range is not { } found)
+        {
+            return false;
+        }
+
+        _editor.CaretOffset = TextPositions.OffsetOf(text, found.Start);
+        _editor.TextArea.Caret.BringCaretToView();
+        return true;
+    }
+
+    /// <summary>The name under the cursor that can be renamed; throws <see cref="LspException"/> with the reason when there is none.</summary>
+    public async Task<string> RenameTargetAsync()
+    {
+        if (_client is not { IsRunning: true } client || _uri is not { } uri)
+        {
+            throw new LspException("Rename needs the language server: " + Status);
+        }
+
+        await FlushChangesAsync();
+        var (_, name) = await client.PrepareRenameAsync(uri, TextPositions.PositionOf(_editor.Text, _editor.CaretOffset));
+        return name;
+    }
+
+    /// <summary>
+    /// Renames the name under the cursor to <paramref name="newName"/> everywhere in the file, as one undo step.
+    /// Returns how many places changed; throws <see cref="LspException"/> with the reason when it cannot.
+    /// </summary>
+    public async Task<int> RenameAsync(string newName)
+    {
+        if (_client is not { IsRunning: true } client || _uri is not { } uri)
+        {
+            throw new LspException("Rename needs the language server: " + Status);
+        }
+
+        await FlushChangesAsync();
+        string text = _editor.Text;
+        int caret = _editor.CaretOffset;
+        var edits = await client.RenameAsync(uri, TextPositions.PositionOf(text, caret), newName);
+        if (edits.Count == 0)
+        {
+            return 0;
+        }
+
+        int shift = 0;
+        _editor.Document.BeginUpdate();
+        try
+        {
+            foreach (var edit in edits.OrderByDescending(e => TextPositions.OffsetOf(text, e.Range.Start)))
+            {
+                int start = TextPositions.OffsetOf(text, edit.Range.Start);
+                int end = TextPositions.OffsetOf(text, edit.Range.End);
+                _editor.Document.Replace(start, end - start, edit.NewText);
+                if (end <= caret)
+                {
+                    shift += edit.NewText.Length - (end - start);
+                }
+            }
+        }
+        finally
+        {
+            _editor.Document.EndUpdate();
+        }
+
+        _editor.CaretOffset = Math.Clamp(caret + shift, 0, _editor.Document.TextLength);
+        ClearHighlight();
+        return edits.Count;
+    }
+
+    /// <summary>Marks every place of the name under the cursor, after the cursor rests for a moment.</summary>
+    internal async Task HighlightAtCaretAsync()
+    {
+        int request = ++_symbolRequest;
+        var places = _uri is null ? [] : await PlacesAtCaretAsync();
+        if (request != _symbolRequest)
+        {
+            return;
+        }
+
+        _symbols.Places = places;
+        _editor.TextArea.TextView.InvalidateLayer(_symbols.Layer);
+    }
+
+    /// <summary>The places marked now, for the smoke test.</summary>
+    internal IReadOnlyList<SymbolPlace> Highlighted => _symbols.Places;
+
+    private void ClearHighlight()
+    {
+        _symbolRequest++;
+        _symbols.Places = [];
+        _editor.TextArea.TextView.InvalidateLayer(_symbols.Layer);
+    }
+
+    private static SymbolPlace Place(string text, LspRange range, bool binding)
+    {
+        int start = TextPositions.OffsetOf(text, range.Start);
+        return new SymbolPlace(start, Math.Max(0, TextPositions.OffsetOf(text, range.End) - start), binding);
     }
 
     /// <summary>Sends the latest text now instead of waiting for typing to pause.</summary>

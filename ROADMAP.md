@@ -9,7 +9,7 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 | M2 Data, reports and notebooks (about 5 weeks) | Environment pane, data grid over Arrow tables, Reports pane, Explain and Why, question dialogs, `.snwnb` notebooks | Preview build for testers | Done (pre-releases from [v2026.12.16.1](https://github.com/BarPos/SinewStudio/releases/tag/v2026.12.16.1.ae634b3) on) |
 | M3 AI agents (about 3 weeks) | Agent panel over the Agent Client Protocol (Claude, Codex, Gemini and others, signed in with the user's own account); a Sinew MCP server, also as `sinew mcp` | Claude edits and runs a notebook | Built; gate waits for a hand check with a Claude plan |
 | M4 Projects and release (about 4 weeks) | Project tree, tasks, test explorer, settings and keymaps, offline help; installers, auto-updater, release workflow | v1.0 on the GitHub release | Done ([v2026.12.19.6](https://github.com/BarPos/SinewStudio/releases/tag/v2026.12.19.6.b9e7a93)) |
-| M5 Version 1.1 (4 to 6 weeks) | Packages, secrets in the OS keychain, Live pane, snapshots and replay, SQL browser, Git, rename and find references | v1.1 | Not started |
+| M5 Version 1.1 (4 to 6 weeks) | Packages, secrets in the OS keychain, Live pane, snapshots and replay, SQL browser, Git, rename and find references | v1.1 | In progress |
 | M6 Version 2 (6 weeks or more) | Debugger over the Debug Adapter Protocol; inline AI completions | v2.0 | Not started |
 
 ## Decisions
@@ -20,6 +20,17 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - Every build carries the `sinew` program of the same release next to `sinew-studio` (from M1 on). `SinewRelease` in `Directory.Build.props` sets both it and the engine package.
 - On Linux, reports show in the pane through WPE WebKit when it is installed. WebKitGTK cannot be embedded, so without WPE reports open in their own window.
 - Studio holds no AI model key. Agents sign in by themselves, so their use counts against the user's own plan.
+
+## M5 checklist
+
+- [x] Rename, find references and go to definition (engine: `sinew lsp`, BarPos/Sinew#37)
+- [ ] Secrets: the secrets each `--env` uses, kept in the OS keychain
+- [ ] Snapshots: list `.sinew/snapshots`, replay and compare
+- [ ] SQL browser: connections from sinew.toml, schema, run read sql, cache status
+- [ ] Live pane: watched sources, last change, redraws, pause and resume
+- [ ] Git: changed files, diff, stage, signed commit through the system git
+- [ ] Packages: browse the registry and GitHub, add, remove, upgrade, lock file, plugin permission prompts
+- [ ] Gate: v1.1 on the GitHub release
 
 ## M4 checklist
 

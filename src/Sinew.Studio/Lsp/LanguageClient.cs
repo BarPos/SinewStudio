@@ -28,6 +28,9 @@ internal sealed class LanguageClient : IAsyncDisposable
 
     public bool IsRunning => !_connection.IsClosed;
 
+    /// <summary>Whether the server can rename and find references (sinew from v1.1 of Studio on).</summary>
+    public bool CanRename { get; private set; }
+
     /// <summary>Starts <c>sinew lsp</c> and initializes it for the folder <paramref name="rootPath"/>.</summary>
     public static async Task<LanguageClient> StartAsync(string sinewPath, string rootPath, CancellationToken cancellationToken = default)
     {
@@ -75,11 +78,16 @@ internal sealed class LanguageClient : IAsyncDisposable
                     ["completion"] = new JsonObject(),
                     ["hover"] = new JsonObject { ["contentFormat"] = new JsonArray("plaintext", "markdown") },
                     ["formatting"] = new JsonObject(),
+                    ["references"] = new JsonObject(),
+                    ["documentHighlight"] = new JsonObject(),
+                    ["definition"] = new JsonObject(),
+                    ["rename"] = new JsonObject { ["prepareSupport"] = true },
                     ["publishDiagnostics"] = new JsonObject(),
                 },
             },
         }, cancellationToken).ConfigureAwait(false);
         ServerVersion = result?["serverInfo"]?["version"]?.GetValue<string>();
+        CanRename = result?["capabilities"]?["renameProvider"] is { } rename && rename.GetValueKind() != JsonValueKind.False;
         await _connection.NotifyAsync("initialized", new JsonObject(), cancellationToken).ConfigureAwait(false);
     }
 
@@ -174,6 +182,68 @@ internal sealed class LanguageClient : IAsyncDisposable
         }
 
         return edits;
+    }
+
+    /// <summary>Every place the name at <paramref name="position"/> is written in the file, bindings first in file order.</summary>
+    public async Task<IReadOnlyList<LspRange>> ReferencesAsync(string uri, LspPosition position, CancellationToken cancellationToken = default)
+    {
+        var parameters = At(uri, position);
+        parameters["context"] = new JsonObject { ["includeDeclaration"] = true };
+        var result = await _connection.RequestAsync("textDocument/references", parameters, cancellationToken).ConfigureAwait(false);
+        return [.. (result as JsonArray ?? []).Where(l => l?["uri"]?.GetValue<string>() == uri && l["range"] is not null).Select(l => ReadRange(l!["range"]!))];
+    }
+
+    /// <summary>The places of the name at <paramref name="position"/>, each marked as a binding (write) or a use.</summary>
+    public async Task<IReadOnlyList<(LspRange Range, bool IsWrite)>> HighlightAsync(string uri, LspPosition position, CancellationToken cancellationToken = default)
+    {
+        var result = await _connection.RequestAsync("textDocument/documentHighlight", At(uri, position), cancellationToken).ConfigureAwait(false);
+        return [.. (result as JsonArray ?? []).Where(h => h?["range"] is not null).Select(h => (ReadRange(h!["range"]!), h["kind"]?.GetValue<int>() == 3))];
+    }
+
+    /// <summary>Where the name at <paramref name="position"/> is bound, or null.</summary>
+    public async Task<LspRange?> DefinitionAsync(string uri, LspPosition position, CancellationToken cancellationToken = default)
+    {
+        var result = await _connection.RequestAsync("textDocument/definition", At(uri, position), cancellationToken).ConfigureAwait(false);
+        var location = result switch
+        {
+            JsonArray { Count: > 0 } array => array[0],
+            JsonObject single => single,
+            _ => null,
+        };
+        return location?["range"] is { } range ? ReadRange(range) : null;
+    }
+
+    /// <summary>
+    /// The edits that rename the name at <paramref name="position"/> to <paramref name="newName"/> in the file.
+    /// Throws <see cref="LspException"/> with the server's reason when it cannot be renamed.
+    /// </summary>
+    public async Task<IReadOnlyList<LspTextEdit>> RenameAsync(string uri, LspPosition position, string newName, CancellationToken cancellationToken = default)
+    {
+        var parameters = At(uri, position);
+        parameters["newName"] = newName;
+        var result = await _connection.RequestAsync("textDocument/rename", parameters, cancellationToken).ConfigureAwait(false);
+        var edits = new List<LspTextEdit>();
+        foreach (var edit in result?["changes"]?[uri] as JsonArray ?? [])
+        {
+            if (edit?["range"] is { } range && edit["newText"]?.GetValue<string>() is { } text)
+            {
+                edits.Add(new LspTextEdit(ReadRange(range), text));
+            }
+        }
+
+        return edits;
+    }
+
+    /// <summary>The range and current text of the name at <paramref name="position"/> that can be renamed; throws when none can.</summary>
+    public async Task<(LspRange Range, string Name)> PrepareRenameAsync(string uri, LspPosition position, CancellationToken cancellationToken = default)
+    {
+        var result = await _connection.RequestAsync("textDocument/prepareRename", At(uri, position), cancellationToken).ConfigureAwait(false);
+        if (result?["range"] is not { } range)
+        {
+            throw new LspException("Only names this file binds can be renamed.");
+        }
+
+        return (ReadRange(range), result["placeholder"]?.GetValue<string>() ?? "");
     }
 
     private void OnNotification(string method, JsonNode? parameters)
