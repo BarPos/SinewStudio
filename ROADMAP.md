@@ -8,7 +8,7 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 | M1 Editor and console (4 to 6 weeks) | Errors, completion, hover and formatting from `sinew lsp`; run line or file; a richer console; Plots pane with history; cancelling a run | Run a line and see a chart in under a second | Done ([#3](https://github.com/BarPos/SinewStudio/pull/3), [#5](https://github.com/BarPos/SinewStudio/pull/5)) |
 | M2 Data, reports and notebooks (about 5 weeks) | Environment pane, data grid over Arrow tables, Reports pane, Explain and Why, question dialogs, `.snwnb` notebooks | Preview build for testers | Done (pre-releases from [v2026.12.16.1](https://github.com/BarPos/SinewStudio/releases/tag/v2026.12.16.1.ae634b3) on) |
 | M3 AI agents (about 3 weeks) | Agent panel over the Agent Client Protocol (Claude, Codex, Gemini and others, signed in with the user's own account); a Sinew MCP server, also as `sinew mcp` | Claude edits and runs a notebook | Built; gate waits for a hand check with a Claude plan |
-| M4 Projects and release (about 4 weeks) | Project tree, tasks, test explorer, settings and keymaps, offline help; installers, auto-updater, release workflow | v1.0 on the GitHub release | In progress |
+| M4 Projects and release (about 4 weeks) | Project tree, tasks, test explorer, settings and keymaps, offline help; installers, auto-updater, release workflow | v1.0 on the GitHub release | Done ([v2026.12.19.6](https://github.com/BarPos/SinewStudio/releases/tag/v2026.12.19.6.b9e7a93)) |
 | M5 Version 1.1 (4 to 6 weeks) | Packages, secrets in the OS keychain, Live pane, snapshots and replay, SQL browser, Git, rename and find references | v1.1 | Not started |
 | M6 Version 2 (6 weeks or more) | Debugger over the Debug Adapter Protocol; inline AI completions | v2.0 | Not started |
 
@@ -31,7 +31,7 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [x] Test explorer for `sinew test`: run all or one, pass or fail per test with the reason, update a golden file
 - [x] Keymaps: Studio's own, RStudio's or VS Code's keys, and your own for any command, in Settings (Keyboard); comment lines, insert a pipe, clear the console and focus the editor got commands
 - [x] Offline help: the Help pane shows the Sinew reference that the bundled `sinew` carries (no network), with search, links between pages, Copy and Run on examples, and F1 on a word opens its section
-- [ ] Gate: v1.0 on the GitHub release
+- [x] Gate: v1.0 on the GitHub release ([v2026.12.19.6.b9e7a93](https://github.com/BarPos/SinewStudio/releases/tag/v2026.12.19.6.b9e7a93))
 
 ## M3 checklist
 

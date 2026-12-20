@@ -214,7 +214,11 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             }
         };
         _tasks.RunStarted += () => ShowTool("Tasks");
+        _tasks.AddTaskRequested += async () => await AddTaskAsync();
+        _tasks.EditTasksRequested += () => OpenProjectSettings(ProjectSettingsWindow.TasksPage);
+        _tasks.RemoveTaskRequested += async name => await RemoveTaskAsync(name);
         _tests = new TestsView();
+        _tests.NewTestRequested += async () => await NewTestAsync();
         _tests.FileOpened += async path => await OpenFromFilesAsync(path);
         _tests.RunStarted += () => ShowTool("Tests");
 

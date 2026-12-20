@@ -47,7 +47,9 @@ internal sealed class TestsView : DockPanel
         };
         _stop = Ui.Flat("Stop", "Stop the tests");
         _stop.Click += (_, _) => Stop();
-        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(6, 6, 4, 4), Children = { _runAll, _runOne, _update, _stop } };
+        var add = Ui.Flat("New", "Make a new test in the tests folder");
+        add.Click += (_, _) => NewTestRequested?.Invoke();
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(6, 6, 4, 4), Children = { _runAll, _runOne, _update, _stop, add } };
         SetDock(toolbar, Avalonia.Controls.Dock.Top);
         Children.Add(toolbar);
         SetDock(_summary, Avalonia.Controls.Dock.Bottom);
@@ -101,6 +103,9 @@ internal sealed class TestsView : DockPanel
 
     /// <summary>Raised with the path of a test the person opened.</summary>
     public event Action<string>? FileOpened;
+
+    /// <summary>Raised when the person asks for a new test.</summary>
+    public event Action? NewTestRequested;
 
     /// <summary>Raised when a run starts, so the window can bring the pane forward.</summary>
     public event Action? RunStarted;

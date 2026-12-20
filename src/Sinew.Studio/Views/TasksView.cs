@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -34,10 +35,16 @@ internal sealed class TasksView : DockPanel
         SetDock(_stop, Avalonia.Controls.Dock.Right);
         header.Children.Add(_stop);
         var manage = Ui.Flat("Manage ▾", "New projects and solutions, solution members, packages and settings");
-        var manageMenu = new ContextMenu();
-        manageMenu.Opening += (_, _) => Ui.Fill(manageMenu, ManageItems?.Invoke() ?? []);
-        manage.ContextMenu = manageMenu;
-        manage.Click += (_, _) => manageMenu.Open(manage);
+        // A flyout, so a click opens it under the button; it is filled as it opens, to fit the folder open now.
+        var manageMenu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        // Filled before it opens: items added while a menu opens are not shown, which left an empty, 1 px wide menu.
+        manage.Click += (_, _) =>
+        {
+            Ui.Fill(manageMenu, ManageItems?.Invoke() ?? []);
+            manageMenu.ShowAt(manage);
+        };
+        ManageFlyout = manageMenu;
+        ManageButton = manage;
         SetDock(manage, Avalonia.Controls.Dock.Right);
         header.Children.Add(manage);
         header.Children.Add(_title);
@@ -89,11 +96,25 @@ internal sealed class TasksView : DockPanel
     /// <summary>The exit code of the last run that finished, or null.</summary>
     public int? LastExitCode { get; private set; }
 
+    /// <summary>The Manage button and its menu, for the smoke test.</summary>
+    internal MenuFlyout ManageFlyout { get; private set; }
+
+    internal Button ManageButton { get; private set; }
+
     /// <summary>The items of the Manage menu, from the window.</summary>
     public Func<MenuItem?[]>? ManageItems { get; set; }
 
     /// <summary>Raised with a solution member's folder when the person opens it.</summary>
     public event Action<string>? MemberOpened;
+
+    /// <summary>Raised when the person asks to edit the tasks in the project settings.</summary>
+    public event Action? EditTasksRequested;
+
+    /// <summary>Raised with a task's name when the person asks to remove it.</summary>
+    public event Action<string>? RemoveTaskRequested;
+
+    /// <summary>Raised when the person asks to add a task.</summary>
+    public event Action? AddTaskRequested;
 
     /// <summary>Raised when a run starts, so the window can bring the pane forward.</summary>
     public event Action? RunStarted;
@@ -147,18 +168,28 @@ internal sealed class TasksView : DockPanel
         }
         foreach (var task in project.Tasks)
         {
-            _list.Children.Add(Row(task.Name, task.Command, () => RunTaskAsync(task.Name)));
+            _list.Children.Add(Row(task.Name, task.Command, () => RunTaskAsync(task.Name),
+                Ui.Item("Edit the tasks…", () => EditTasksRequested?.Invoke()),
+                Ui.Item($"Remove {task.Name}", () => RemoveTaskRequested?.Invoke(task.Name))));
         }
 
         if (project.Tasks.Count == 0)
         {
             _list.Children.Add(new TextBlock
             {
-                Text = "No [tasks] in sinew.toml yet. A task is a name and sinew commands, such as  ci = \"check && test\".",
+                Text = "No tasks yet. A task is a name and sinew commands, such as  ci = \"check && test\".",
                 TextWrapping = TextWrapping.Wrap,
                 Classes = { "hint" },
                 Margin = new Thickness(4, 6),
             });
+        }
+
+        if (File.Exists(Path.Combine(project.Folder, SinewProject.FileName)))
+        {
+            var add = Ui.Flat("+ Add a task", "Add a task to [tasks] in sinew.toml");
+            add.HorizontalAlignment = HorizontalAlignment.Left;
+            add.Click += (_, _) => AddTaskRequested?.Invoke();
+            _list.Children.Add(add);
         }
     }
 
@@ -247,7 +278,7 @@ internal sealed class TasksView : DockPanel
         });
     }
 
-    private static Control Row(string name, string command, Func<Task> run)
+    private static Control Row(string name, string command, Func<Task> run, params MenuItem?[] more)
     {
         var button = Ui.Small("Run", $"Run {name}");
         button.Click += async (_, _) => await run();
@@ -265,11 +296,16 @@ internal sealed class TasksView : DockPanel
             },
         });
         ToolTip.SetTip(row, command);
-        row.ContextMenu = Ui.Menu(
+        MenuItem?[] items =
+        [
             Ui.Item($"Run {name}", () => _ = run()),
             Ui.Item("Copy the command", () => _ = TopLevel.GetTopLevel(row)?.Clipboard is { } clipboard
                 ? Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, command)
-                : Task.CompletedTask));
+                : Task.CompletedTask),
+            null,
+            .. more,
+        ];
+        row.ContextMenu = Ui.Menu(items);
         return row;
     }
 }
