@@ -819,6 +819,59 @@ internal static class SmokeTest
                         Check("live pane pauses, resumes and stops", heldBack && resumed && livePane.Host is null && livePane.Header.Contains("stopped", StringComparison.Ordinal),
                             $"held {heldBack}, resumed {resumed}: {livePane.Header}");
 
+                        // Packages: a registry on this computer with one package in two versions; search it, add the
+                        // package, see that a newer version is there, upgrade to it, and remove it again.
+                        var packagesPane = window.PackagesPane;
+                        await packagesPane.RefreshAsync();
+                        if (packagesPane.Summary.Contains("cannot list packages", StringComparison.Ordinal))
+                        {
+                            Console.WriteLine("  (packages skipped: the sinew in use is too old for sinew packages)");
+                        }
+                        else
+                        {
+                            string pkgRegistry = Path.Combine(Path.GetTempPath(), "studio-pkgRegistry-" + Guid.NewGuid().ToString("N"));
+                            Directory.CreateDirectory(pkgRegistry);
+                            string? previousRegistry = Environment.GetEnvironmentVariable("SINEW_REGISTRY");
+                            Environment.SetEnvironmentVariable("SINEW_REGISTRY", pkgRegistry);
+                            try
+                            {
+                                bool packed1 = await PackAsync(pkgRegistry, "smoke-tools", "1.0.0");
+                                await packagesPane.SearchAsync("smoke");
+                                bool found = packagesPane.Found is [{ Name: "smoke-tools", Latest: "1.0.0" }];
+                                bool pkgAdded = await packagesPane.AddAsync("smoke-tools");
+                                bool listed = packagesPane.Packages is [{ Name: "smoke-tools", Locked: "1.0.0" }];
+                                Check("packages pane searches the registry and adds a package", packed1 && found && pkgAdded && listed,
+                                    $"packed {packed1}, found {found}, added {pkgAdded}, listed {listed}: {packagesPane.Summary}");
+
+                                bool packed2 = await PackAsync(pkgRegistry, "smoke-tools", "1.1.0");
+                                await packagesPane.RefreshAsync();
+                                bool seesUpgrade = packagesPane.Packages is [{ CanUpgrade: true, Newest: "1.1.0" }];
+                                if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } packagesShot)
+                                {
+                                    window.ShowTool("Packages");
+                                    await Task.Delay(400);
+                                    SaveScreenshot(window, Path.ChangeExtension(packagesShot, null) + "-packages.png");
+                                }
+
+                                bool upgraded = await packagesPane.UpgradeAsync([]) && packagesPane.Packages is [{ Locked: "1.1.0", CanUpgrade: false }];
+                                bool pkgRemoved = await packagesPane.RemoveAsync("smoke-tools") && packagesPane.Packages.Count == 0;
+                                Check("packages pane upgrades and removes a package", packed2 && seesUpgrade && upgraded && pkgRemoved,
+                                    $"packed {packed2}, sees upgrade {seesUpgrade}, upgraded {upgraded}, removed {pkgRemoved}: {packagesPane.Summary}");
+                            }
+                            finally
+                            {
+                                Environment.SetEnvironmentVariable("SINEW_REGISTRY", previousRegistry);
+                                try
+                                {
+                                    Directory.Delete(pkgRegistry, recursive: true);
+                                }
+                                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                                {
+                                    // A temporary folder.
+                                }
+                            }
+                        }
+
                         // Git: a repository in the project folder, its new files, stage all, a commit through the
                         // system git, then a change to one file with its diff. Skipped where git is not installed.
                         var gitPane = window.GitPane;
@@ -1003,6 +1056,32 @@ internal static class SmokeTest
         {
             listener.Stop();
         }
+    }
+
+    /// <summary>
+    /// Packs a small package <paramref name="name"/> <paramref name="version"/> with sinew pack into the registry
+    /// folder <paramref name="registry"/>, with its archive in the registry's archives folder.
+    /// </summary>
+    private static async Task<bool> PackAsync(string registry, string name, string version)
+    {
+        string folder = Path.Combine(registry, "src", name + "-" + version);
+        Directory.CreateDirectory(Path.Combine(folder, "src"));
+        await File.WriteAllTextAsync(Path.Combine(folder, "sinew.toml"), $"[package]\nname = \"{name}\"\nversion = \"{version}\"\ndescription = \"Smoke test helpers\"\n");
+        await File.WriteAllTextAsync(Path.Combine(folder, "src", "lib.snw"), "fn twice(x) = x * 2\n");
+        string archives = Path.Combine(registry, "archives");
+        Directory.CreateDirectory(archives);
+        string url = Path.Combine(archives, "{name}-{version}.zip");
+        var output = new List<string>();
+        int code = await Projects.SinewRunner.RunAsync(["pack", "--url", url, "--registry", registry], folder, line => { lock (output) { output.Add(line); } }, CancellationToken.None);
+        string? archive = output.Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("archive ", StringComparison.Ordinal))?["archive ".Length..].Trim();
+        if (code != 0 || archive is null)
+        {
+            Console.WriteLine("  sinew pack: " + string.Join(" | ", output));
+            return false;
+        }
+
+        File.Copy(Path.Combine(folder, archive), Path.Combine(archives, $"{name}-{version}.zip"), overwrite: true);
+        return true;
     }
 
     private static void SaveScreenshot(Avalonia.Controls.Window window, string path)

@@ -75,6 +75,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
     private readonly DatabasesView _databases;
     private readonly LiveView _live;
     private readonly GitView _git;
+    private readonly PackagesView _packages;
     private readonly ContentControl _editorContent = new();
     private readonly Border _diskBar;
     private readonly TextBlock _diskText;
@@ -240,6 +241,11 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _live.Started += () => ShowTool("Live");
         _git = new GitView();
         _git.FileOpened += async path => await OpenFromFilesAsync(path);
+        _packages = new PackagesView
+        {
+            AllowPlugin = AllowPluginAsync,
+            InsertCode = InsertLine,
+        };
         // Commits made elsewhere (a terminal, another app) show when the window comes back to the front.
         Activated += (_, _) => _ = _git.RefreshAsync();
         _databases = new DatabasesView
@@ -1003,6 +1009,9 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("Run", "Run the file live (redraw when its data changes)", null, async () => await _live.StartAsync()),
             Command("Run", "Stop the live run", null, Sync(_live.Stop)),
             Command("View", "Show Git", null, Sync(() => ShowTool("Git"))),
+            Command("View", "Show Packages", null, Sync(() => ShowTool("Packages"))),
+            Command("Project", "Upgrade every package", null, async () => await _packages.UpgradeAsync([])),
+            Command("Project", "Install the packages sinew.lock lists", null, async () => await _packages.InstallAsync()),
             Command("Git", "Commit the staged files", null, async () =>
             {
                 ShowTool("Git");
@@ -1275,12 +1284,13 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         var snapshotsTool = MakeTool("Snapshots", "Snapshots", _snapshots, "ProjectDock");
         var databasesTool = MakeTool("Databases", "Databases", _databases, "ProjectDock");
         var gitTool = MakeTool("Git", "Git", _git, "ProjectDock");
+        var packagesTool = MakeTool("Packages", "Packages", _packages, "ProjectDock");
         var projectDock = new ToolDock
         {
             Id = "ProjectDock",
             Alignment = Alignment.Left,
             Proportion = 0.16,
-            VisibleDockables = factory.CreateList<IDockable>(projectTool, gitTool, tasksTool, testsTool, snapshotsTool, databasesTool),
+            VisibleDockables = factory.CreateList<IDockable>(projectTool, gitTool, tasksTool, testsTool, snapshotsTool, databasesTool, packagesTool),
             ActiveDockable = projectTool,
         };
 
@@ -1948,6 +1958,18 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     internal GitView GitPane => _git;
 
+    internal PackagesView PackagesPane => _packages;
+
+    /// <summary>Asks whether a plugin may be installed: it runs its own program on this computer.</summary>
+    private async Task<bool> AllowPluginAsync(Projects.PluginQuestion plugin)
+    {
+        string text = $"{plugin.Name} {plugin.Version} is a plugin: it runs its own program on this computer, with your permissions."
+            + (plugin.Description is { Length: > 0 } description ? $"\n\n{description}" : "")
+            + (plugin.From is { Length: > 0 } from ? $"\n\nFrom {from}" : "")
+            + "\n\nAllow it only if you trust where it comes from.";
+        return await Dialogs.ChooseAsync(this, "Allow a plugin?", text, "Don't allow", "Allow") == "Allow";
+    }
+
     /// <summary>
     /// Runs code from the Databases pane in the console. When the session does not know a database yet (it was added
     /// to sinew.toml after the session started), the session starts afresh in the project and the code runs again.
@@ -2004,6 +2026,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _snapshots.Show(_project);
         _databases.Show(_project);
         _git.Show(_project);
+        _packages.Show(_project);
     }
 
     /// <summary>Makes <paramref name="folder"/> the project: the Files pane lists it, and the agent may change files in it.</summary>
