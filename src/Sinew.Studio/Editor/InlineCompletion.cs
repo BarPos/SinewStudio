@@ -57,11 +57,25 @@ internal sealed class InlineCompletion : IBackgroundRenderer
                 Clear();
             }
         };
-        editor.Document.TextChanged += (_, _) =>
+        EventHandler changed = (_, _) =>
         {
             if (Suggestion is not null && _editor.CaretOffset != _offset)
             {
                 Clear();
+            }
+        };
+        editor.Document.TextChanged += changed;
+        editor.DocumentChanged += (_, e) =>
+        {
+            Clear();
+            if (e.OldDocument is { } old)
+            {
+                old.TextChanged -= changed;
+            }
+
+            if (e.NewDocument is { } now)
+            {
+                now.TextChanged += changed;
             }
         };
         editor.AddHandler(InputElement.KeyDownEvent, OnKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);

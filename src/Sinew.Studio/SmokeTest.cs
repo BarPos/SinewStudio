@@ -456,6 +456,68 @@ internal static class SmokeTest
             var sentToClaude = claudeRequest.Length > 0 ? System.Text.Json.Nodes.JsonNode.Parse(claudeRequest) : null;
             Check("Claude completion request", claudeSuggestion == "sum(b)" && sentToClaude?["model"]?.GetValue<string>() == "claude-opus-5-5" && (sentToClaude["messages"]?[0]?["content"]?.GetValue<string>() ?? "").Contains("<CURSOR>", StringComparison.Ordinal), claudeSuggestion);
 
+            // Several files stay open in tabs, each with its own text and unsaved changes; Markdown has a preview,
+            // other text files (CSV) open as text, and files that are not text are refused.
+            {
+                string first = Path.Combine(folder, "first.snw");
+                string second = Path.Combine(folder, "second.snw");
+                string notes = Path.Combine(folder, "notes.md");
+                string data = Path.Combine(folder, "data.csv");
+                string picture = Path.Combine(folder, "picture.png");
+                await File.WriteAllTextAsync(first, "x = 1\n");
+                await File.WriteAllTextAsync(second, "y = 2\n");
+                await File.WriteAllTextAsync(notes, "# Notes\n\nSee [the data](data.csv).\n\n```sinew\n1 + 1\n```\n");
+                await File.WriteAllTextAsync(data, "region,amount\nnorth,12\n");
+                await File.WriteAllBytesAsync(picture, [0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 0]);
+
+                await window.OpenFileAsync(first);
+                await window.OpenFileAsync(second);
+                OpenFile? firstTab = window.OpenFiles.FirstOrDefault(f => f.Path == first);
+                OpenFile? secondTab = window.OpenFiles.FirstOrDefault(f => f.Path == second);
+                window.Editor.Document.Insert(0, "# edited\n");
+                if (firstTab is not null)
+                {
+                    await window.ActivateAsync(firstTab);
+                }
+
+                string firstText = window.Editor.Text;
+                if (secondTab is not null)
+                {
+                    await window.ActivateAsync(secondTab);
+                }
+
+                string secondText = window.Editor.Text;
+                Check("several files open in tabs", firstTab is not null && secondTab is not null && firstText == "x = 1\n" && secondText == "# edited\ny = 2\n" && window.Title?.Contains('•', StringComparison.Ordinal) == true,
+                    $"{window.OpenFiles.Count} tabs: {firstText.Trim()} | {secondText.Replace('\n', ' ').Trim()}");
+
+                await window.OpenFileAsync(notes);
+                bool previewShown = window.ActiveFile.Kind == FileKind.Markdown && window.MarkdownPreview.BlockCount >= 3;
+                window.Editor.Document.Insert(window.Editor.Document.TextLength, "\nMore text.\n");
+                await WaitUntilAsync(() => window.MarkdownPreview.BlockCount >= 4);
+                Check("Markdown preview", previewShown && window.MarkdownPreview.BlockCount >= 4, $"{window.MarkdownPreview.BlockCount} blocks");
+                if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } markdownShot)
+                {
+                    await Task.Delay(300);
+                    SaveScreenshot(window, Path.ChangeExtension(markdownShot, null) + "-markdown.png");
+                }
+
+                await window.OpenFileAsync(data);
+                Check("CSV opens as text", window.ActiveFile.Kind == FileKind.Text && window.Editor.Text == "region,amount\nnorth,12\n", window.Editor.Text.Replace('\n', ' '));
+                int tabs = window.OpenFiles.Count;
+                await window.OpenFileAsync(picture);
+                Check("files that are not text are refused", window.OpenFiles.Count == tabs && window.ActiveFile.Path == data);
+
+                if (secondTab is not null)
+                {
+                    window.CloseTab(secondTab);
+                    await WaitUntilAsync(() => Views.Dialogs.Pending is not null);
+                    bool closePrompt = Views.Dialogs.Pending is not null;
+                    Views.Dialogs.Pending?.Close("Don't save");
+                    await WaitUntilAsync(() => !window.OpenFiles.Contains(secondTab));
+                    Check("closing a changed tab asks first", closePrompt && !window.OpenFiles.Contains(secondTab) && File.ReadAllText(second) == "y = 2\n", $"{window.OpenFiles.Count} tabs");
+                }
+            }
+
             // Clear all asks first; answering Remove all empties the session.
             var clearing = window.ClearEnvironmentAsync(confirm: true);
             await WaitUntilAsync(() => Views.Dialogs.Pending is not null);
