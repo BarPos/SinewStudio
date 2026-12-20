@@ -733,6 +733,46 @@ internal static class SmokeTest
                             bool snapshotRemoved = taken is not null && await snapshots.RemoveAsync(taken) && snapshots.Snapshots.Count == 0;
                             Check("deletes a snapshot", snapshotRemoved, snapshots.Summary);
                         }
+
+                        // Databases: a SQLite database named in sinew.toml, its tables and columns, its rows in the
+                        // console (the session learns the new database), a read sql line in the file, and the cache.
+                        string shopDb = Path.Combine(sales, "shop.db").Replace('\\', '/');
+                        var shopMade = await window.RunAsync($"read csv \"{Path.Combine(sales, "data.csv").Replace('\\', '/')}\" | write sql \"sqlite:{shopDb}\" \"orders\"");
+                        File.AppendAllText(Path.Combine(sales, "sinew.toml"), "\n[databases]\nshop = \"shop.db\"\n");
+                        var databases = window.DatabasesPane;
+                        await databases.RefreshAsync();
+                        if (databases.Summary.Contains("cannot list databases", StringComparison.Ordinal))
+                        {
+                            Console.WriteLine("  (databases skipped: the sinew in use is too old for sinew sql)");
+                        }
+                        else
+                        {
+                            var shopTables = await databases.TablesAsync("shop");
+                            var orders = shopTables.FirstOrDefault(t => t.Name == "orders");
+                            Check("databases pane lists tables and columns", shopMade.Success && databases.Databases is [{ Name: "shop", Kind: "sqlite" }] && orders?.Columns.Select(c => c.Name).SequenceEqual(["id", "amount"]) == true,
+                                $"{shopMade.Error} {string.Join(", ", databases.Databases.Select(d => d.Name + " " + d.Kind))}; {string.Join(", ", shopTables.Select(t => t.Name))}: {databases.Summary}");
+                            if (orders is not null)
+                            {
+                                string? rowsName = await databases.ShowRowsAsync("shop", orders);
+                                var rowsView = rowsName is null ? null : await window.ViewTableAsync(rowsName);
+                                bool rowsShown = rowsName == "orders" && rowsView?.RowCount == 3;
+                                var cachedRun = await window.RunAsync("cached = read sql shop \"select * from orders\" cache 1 h");
+                                await databases.RefreshAsync();
+                                var cachedBefore = databases.CachedQueries;
+                                // the console's engine is the BarPos.Sinew.Runtime package, which names the query only from 2026.12.20.16 on
+                                bool cacheListed = cachedBefore is [{ Database: "shop", Rows: 3 } or { Database: "", Rows: -1 }];
+                                await databases.ClearCacheAsync();
+                                Check("shows a table's rows and the query cache", rowsShown && cachedRun.Success && cacheListed && databases.CachedQueries.Count == 0,
+                                    $"rows {rowsShown} ({databases.Summary}), cached {cachedRun.Error} {cacheListed}: {string.Join("; ", cachedBefore.Select(q => $"{q.Database} {q.Rows} {q.Query}"))}");
+                                if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } dbShot)
+                                {
+                                    window.ShowTool("Databases");
+                                    databases.Expand("shop");
+                                    await Task.Delay(600);
+                                    SaveScreenshot(window, Path.ChangeExtension(dbShot, null) + "-databases.png");
+                                }
+                            }
+                        }
                     }
                 }
             }

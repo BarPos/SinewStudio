@@ -68,6 +68,30 @@ internal sealed class SessionHost : IDisposable
     public string? SolutionDirectory => _engine.SolutionDirectory;
 
     /// <summary>
+    /// Starts the session afresh in the project around <paramref name="folder"/>, so changes to its sinew.toml (such as
+    /// a new database under [databases]) apply. The session's values are removed.
+    /// </summary>
+    public async Task ReloadProjectAsync(string folder, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Task.Run(() =>
+            {
+                var candidate = CreateEngine(_engine.BaseDirectory, folder);
+                var old = _engine;
+                _engine = candidate;
+                old.Dispose();
+            }, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
     /// Moves the session to the project around <paramref name="folder"/>: its settings, secrets, packages and
     /// project_dir(). When that is another project than the session's, the session starts afresh (its values are
     /// removed, as when RStudio opens another project) and this returns true; otherwise nothing changes.
