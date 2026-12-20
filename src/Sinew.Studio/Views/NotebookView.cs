@@ -105,6 +105,9 @@ internal sealed class NotebookView : DockPanel
         return view;
     }
 
+    /// <summary>Asks the window to run every code cell, as the Run all button does.</summary>
+    internal void RequestRunAll() => RunAllRequested?.Invoke();
+
     internal void Remove(CellView cell)
     {
         _cells.Children.Remove(cell);
@@ -328,6 +331,42 @@ internal sealed class CellView : Border, IDisposable
         panel.Children.Add(_problemList);
         panel.Children.Add(_output);
         Child = panel;
+
+        // A right click on the cell offers what its buttons do, and more; in the code it adds the clipboard.
+        var menu = new ContextMenu();
+        menu.Opening += (_, _) => Ui.Fill(menu, MenuItems(clipboard: false));
+        header.ContextMenu = menu;
+        if (_code is { } code)
+        {
+            var codeMenu = new ContextMenu();
+            codeMenu.Opening += (_, _) => Ui.Fill(codeMenu, MenuItems(clipboard: true));
+            code.TextArea.ContextMenu = codeMenu;
+        }
+    }
+
+    /// <summary>The cell's right-click menu: run, the clipboard (in code), add, move and delete.</summary>
+    internal MenuItem?[] MenuItems(bool clipboard)
+    {
+        var key = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        bool selected = _code is { SelectionLength: > 0 };
+        return
+        [
+            IsCode ? Ui.Item("Run cell", () => _ = _owner.RunAsync(this, moveNext: false), new KeyGesture(Key.Enter, KeyModifiers.Shift)) : null,
+            Ui.Item("Run all cells", () => _owner.RequestRunAll()),
+            null,
+            clipboard && _code is { } cut ? Ui.Item("Cut", cut.Cut, new KeyGesture(Key.X, key), selected) : null,
+            clipboard && _code is { } copy ? Ui.Item("Copy", copy.Copy, new KeyGesture(Key.C, key), selected) : null,
+            clipboard && _code is { } paste ? Ui.Item("Paste", paste.Paste, new KeyGesture(Key.V, key)) : null,
+            null,
+            Ui.Item("Add a code cell above", () => _owner.AddCell(new NotebookCellText(true, ""), focus: true, Index)),
+            Ui.Item("Add a code cell below", () => _owner.AddCell(new NotebookCellText(true, ""), focus: true, Index + 1)),
+            Ui.Item("Add a text cell below", () => _owner.AddCell(new NotebookCellText(false, ""), focus: true, Index + 1)),
+            null,
+            Ui.Item("Move up", () => _owner.Move(this, -1), enabled: Index > 0),
+            Ui.Item("Move down", () => _owner.Move(this, 1), enabled: Index < _owner.Cells.Count - 1),
+            null,
+            Ui.Item("Delete cell", () => _owner.Remove(this)),
+        ];
     }
 
     public bool IsCode { get; }

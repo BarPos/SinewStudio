@@ -51,6 +51,56 @@ internal sealed class PlotsView : DockPanel
         _image = new Image { Stretch = Stretch.Uniform, IsVisible = false, Margin = new Avalonia.Thickness(12) };
         _hint = Ui.EmptyState("No charts yet", "Charts from show and from lines that end in a chart appear here, such as\nshow chart(sales, x: month, y: total) + line()");
         Children.Add(new Panel { Children = { _hint, _image } });
+        var menu = new ContextMenu();
+        menu.Opening += (_, e) =>
+        {
+            if (_index < 0)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            Ui.Fill(menu,
+                Ui.Item("Previous chart", () => GoTo(_index - 1), enabled: _index > 0),
+                Ui.Item("Next chart", () => GoTo(_index + 1), enabled: _index < _history.Count - 1),
+                null,
+                Ui.Item("Save as PNG…", () => _ = SaveAsync()),
+                null,
+                Ui.Item("Remove this chart", RemoveCurrent),
+                Ui.Item("Remove all charts", Clear));
+        };
+        _image.ContextMenu = menu;
+        UpdateButtons();
+    }
+
+    /// <summary>Takes the chart on show out of the history; the one before it (or after) shows instead.</summary>
+    public void RemoveCurrent()
+    {
+        if (_index < 0)
+        {
+            return;
+        }
+
+        _history.RemoveAt(_index);
+        if (_history.Count == 0)
+        {
+            Clear();
+            return;
+        }
+
+        GoTo(Math.Min(_index, _history.Count - 1));
+    }
+
+    /// <summary>Empties the history.</summary>
+    public void Clear()
+    {
+        _history.Clear();
+        _index = -1;
+        _image.Source = null;
+        _image.IsVisible = false;
+        _hint.IsVisible = true;
+        Current?.Dispose();
+        Current = null;
         UpdateButtons();
     }
 

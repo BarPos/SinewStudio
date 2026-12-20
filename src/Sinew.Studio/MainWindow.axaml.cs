@@ -193,6 +193,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _files = new ProjectView();
         _files.FileOpened += async path => await OpenFromFilesAsync(path);
         _files.OpenFolderRequested += async () => await OpenFolderAsync();
+        _files.ActionRequested += async (action, path) => await OnFileActionAsync(action, path);
         _tasks = new TasksView();
         _tasks.RunStarted += () => ShowTool("Tasks");
         _tests = new TestsView();
@@ -315,6 +316,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         StopButton.Click += (_, _) => CancelRun();
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
         Commands = BuildCommands();
+        SetUpEditorMenu();
         Palette.FileChosen += OpenFromFilesAsync;
         Palette.Closed += () => _editor.Focus();
         if (OperatingSystem.IsMacOS())

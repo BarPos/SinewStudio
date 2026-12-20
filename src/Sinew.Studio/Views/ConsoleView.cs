@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -54,6 +55,14 @@ internal sealed class ConsoleView : DockPanel
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
         };
         Children.Add(_scroller);
+        var menu = new ContextMenu();
+        menu.Opening += (_, _) => Ui.Fill(menu,
+            Ui.Item("Copy", () => _transcript.Copy(), enabled: _transcript.SelectionStart != _transcript.SelectionEnd),
+            Ui.Item("Copy everything", () => _ = TopLevel.GetTopLevel(this)?.Clipboard?.SetTextAsync(Transcript)),
+            Ui.Item("Select all", () => _transcript.SelectAll()),
+            null,
+            Ui.Item("Clear the console", Clear));
+        _transcript.ContextMenu = menu;
     }
 
     /// <summary>Puts the caret in the input line.</summary>

@@ -6,9 +6,26 @@ using Avalonia.Media;
 
 namespace Sinew.Studio.Views;
 
+/// <summary>What the Files pane's right-click menu asks the window to do with a file or folder.</summary>
+internal enum FileAction
+{
+    Open,
+    Run,
+    Import,
+    NewFile,
+    NewFolder,
+    Rename,
+    Delete,
+    CopyPath,
+    CopyRelativePath,
+    Reveal,
+    Refresh,
+}
+
 /// <summary>
-/// The Files pane: the project folder as a tree. Sinew scripts and notebooks open in the editor on a double click.
-/// Build output, version control and Sinew's own folders are left out.
+/// The Files pane: the project folder as a tree. Any text file opens in the editor on a double click; a right click
+/// offers the rest (new, rename, delete, copy path, show in the file manager). Build output, version control and
+/// Sinew's own folders are left out.
 /// </summary>
 internal sealed class ProjectView : DockPanel
 {
@@ -56,12 +73,68 @@ internal sealed class ProjectView : DockPanel
                 e.Handled = true;
             }
         };
+        // A right click on empty space acts on the project folder itself.
+        _tree.ContextMenu = new ContextMenu();
+        _tree.ContextMenu.Opening += (_, e) =>
+        {
+            if (Folder is null)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            Ui.Fill(_tree.ContextMenu, MenuItemsFor(Folder, folder: true, root: true));
+        };
         Children.Add(new Panel { Children = { _hint, _tree } });
         Show(null);
     }
 
     /// <summary>Raised with the path of a file the person opened from the tree.</summary>
     public event Action<string>? FileOpened;
+
+    /// <summary>Raised with what the person picked in the right-click menu and the file or folder it is for.</summary>
+    public event Action<FileAction, string>? ActionRequested;
+
+    /// <summary>The right-click menu for <paramref name="path"/>, as the tree shows it.</summary>
+    internal ContextMenu MenuFor(string path, bool folder) => Ui.Menu(MenuItemsFor(path, folder));
+
+    private MenuItem?[] MenuItemsFor(string path, bool folder, bool root = false)
+    {
+        MenuItem Do(string header, FileAction action) => Ui.Item(header, () => ActionRequested?.Invoke(action, path));
+        string reveal = MainWindow.RevealLabel;
+        if (folder)
+        {
+            return [
+                Do("New file…", FileAction.NewFile),
+                Do("New folder…", FileAction.NewFolder),
+                null,
+                root ? null : Do("Rename…", FileAction.Rename),
+                root ? null : Do("Delete…", FileAction.Delete),
+                null,
+                Do("Copy path", FileAction.CopyPath),
+                root ? null : Do("Copy relative path", FileAction.CopyRelativePath),
+                Do(reveal, FileAction.Reveal),
+                null,
+                Do("Refresh", FileAction.Refresh),
+            ];
+        }
+
+        string extension = Path.GetExtension(path).ToLowerInvariant();
+        bool sinew = extension is ".snw" or ".snwnb";
+        bool data = extension is ".csv" or ".tsv" or ".xlsx" or ".parquet" or ".arrow" or ".json" or ".ndjson";
+        return [
+            Do("Open", FileAction.Open),
+            sinew ? Do("Run", FileAction.Run) : null,
+            data ? Do("Import into the session", FileAction.Import) : null,
+            null,
+            Do("Rename…", FileAction.Rename),
+            Do("Delete…", FileAction.Delete),
+            null,
+            Do("Copy path", FileAction.CopyPath),
+            Do("Copy relative path", FileAction.CopyRelativePath),
+            Do(reveal, FileAction.Reveal),
+        ];
+    }
 
     /// <summary>Raised when the person asks to open a folder.</summary>
     public event Action? OpenFolderRequested;
@@ -126,6 +199,7 @@ internal sealed class ProjectView : DockPanel
             }
 
             var item = new TreeViewItem { Header = Row("▸", Path.GetFileName(child), folder: true), Tag = child };
+            item.ContextMenu = MenuFor(child, folder: true);
             foreach (var grandchild in Items(child))
             {
                 item.Items.Add(grandchild);
@@ -151,6 +225,7 @@ internal sealed class ProjectView : DockPanel
                 _ => "·",
             };
             var item = new TreeViewItem { Header = Row(mark, Path.GetFileName(file), folder: false), Tag = file };
+            item.ContextMenu = MenuFor(file, folder: false);
             ToolTip.SetTip(item, file);
             yield return item;
         }

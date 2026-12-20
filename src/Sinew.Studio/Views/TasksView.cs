@@ -225,6 +225,11 @@ internal sealed class TasksView : DockPanel
             },
         });
         ToolTip.SetTip(row, command);
+        row.ContextMenu = Ui.Menu(
+            Ui.Item($"Run {name}", () => _ = run()),
+            Ui.Item("Copy the command", () => _ = TopLevel.GetTopLevel(row)?.Clipboard is { } clipboard
+                ? Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, command)
+                : Task.CompletedTask));
         return row;
     }
 }
