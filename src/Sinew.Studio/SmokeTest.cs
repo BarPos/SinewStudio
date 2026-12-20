@@ -525,6 +525,26 @@ internal static class SmokeTest
             await clearing.WaitAsync(TimeSpan.FromSeconds(10));
             Check("environment: clear all", window.EnvironmentPane.Bindings.Count == 0, string.Join(", ", window.EnvironmentPane.Bindings.Select(b => b.Name)));
 
+            // Relative file names are read from the folder of the file in front, and a project folder gives the
+            // session its project: project_dir() returns it.
+            {
+                string project = Path.Combine(folder, "places");
+                string scripts = Path.Combine(project, "scripts");
+                Directory.CreateDirectory(scripts);
+                await File.WriteAllTextAsync(Path.Combine(project, "sinew.toml"), "[project]\nname = \"places\"\n");
+                await File.WriteAllTextAsync(Path.Combine(scripts, "nearby.csv"), "a\n1\n2\n3\n");
+                string script = Path.Combine(scripts, "count.snw");
+                await File.WriteAllTextAsync(script, "read csv \"nearby.csv\" | count\n");
+                window.OpenFolder(project);
+                await window.ProjectSwitch.WaitAsync(TimeSpan.FromSeconds(30));
+                await window.OpenFileAsync(script);
+                RunOutcome nearby = await window.RunAsync(window.Editor.Text);
+                Check("relative paths read from the file's folder", nearby.Success && nearby.Display?.Trim() == "3", nearby.Error ?? nearby.Display ?? "");
+                RunOutcome place = await window.RunAsync("project_dir()");
+                Check("project_dir() is the open project", place.Success && place.Display?.Contains("places", StringComparison.Ordinal) == true && window.Session.ProjectDirectory == project,
+                    place.Error ?? place.Display ?? "");
+            }
+
             // Updates: a newer release on a stand-in GitHub on this computer; Update downloads the installer and checks
             // it against SHA256SUMS. Nothing is installed: the installer is replaced.
             {

@@ -199,4 +199,47 @@ public sealed class SessionHostTests : IDisposable
         Assert.Empty(await session.GetBindingsAsync(token));
         Assert.Null(await session.GetTextAsync("b", token));
     }
+
+    [Fact]
+    public async Task Reads_relative_files_from_the_folder_it_is_given_per_run()
+    {
+        var token = TestContext.Current.CancellationToken;
+        string other = Path.Combine(_folder, "other");
+        Directory.CreateDirectory(other);
+        await File.WriteAllTextAsync(Path.Combine(other, "near.csv"), "a\n1\n2\n", token);
+        using var session = new SessionHost(_folder);
+
+        RunOutcome missing = await session.RunAsync("read csv \"near.csv\" | count", cancellationToken: token);
+        RunOutcome found = await session.RunAsync("read csv \"near.csv\" | count", cancellationToken: token, baseDirectory: other);
+
+        Assert.False(missing.Success);
+        Assert.True(found.Success, found.Error);
+        Assert.Equal("2", found.Display?.Trim());
+        Assert.Equal(other, session.BaseDirectory);
+    }
+
+    [Fact]
+    public async Task Moves_to_another_project_with_a_fresh_session()
+    {
+        var token = TestContext.Current.CancellationToken;
+        string project = Path.Combine(_folder, "proj");
+        Directory.CreateDirectory(Path.Combine(project, "inner"));
+        await File.WriteAllTextAsync(Path.Combine(project, "sinew.toml"), "[project]\nname = \"proj\"\n", token);
+        using var session = new SessionHost(_folder);
+        await session.RunAsync("kept = 1", cancellationToken: token);
+
+        bool moved = await session.UseProjectAsync(project, token);
+        await session.RunAsync("still = 2", cancellationToken: token);
+        bool movedAgain = await session.UseProjectAsync(Path.Combine(project, "inner"), token);
+        RunOutcome place = await session.RunAsync("project_dir()", cancellationToken: token);
+        var names = (await session.GetBindingsAsync(token)).Select(b => b.Name).ToList();
+
+        Assert.True(moved);
+        Assert.False(movedAgain);
+        Assert.Equal(project, session.ProjectDirectory);
+        Assert.True(place.Success, place.Error);
+        Assert.Contains("proj", place.Display, StringComparison.Ordinal);
+        Assert.DoesNotContain("kept", names);
+        Assert.Contains("still", names);
+    }
 }
