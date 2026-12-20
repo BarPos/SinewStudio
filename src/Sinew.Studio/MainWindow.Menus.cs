@@ -121,6 +121,15 @@ public sealed partial class MainWindow
                 case FileAction.Refresh:
                     ShowProject();
                     break;
+                case FileAction.NewProject:
+                    await NewProjectAsync(path);
+                    break;
+                case FileAction.AddToSolution:
+                    await SetMemberAsync(path, member: true);
+                    break;
+                case FileAction.RemoveFromSolution:
+                    await SetMemberAsync(path, member: false);
+                    break;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)

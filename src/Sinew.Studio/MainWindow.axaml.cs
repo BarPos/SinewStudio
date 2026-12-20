@@ -197,7 +197,22 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _files.FileOpened += async path => await OpenFromFilesAsync(path);
         _files.OpenFolderRequested += async () => await OpenFolderAsync();
         _files.ActionRequested += async (action, path) => await OnFileActionAsync(action, path);
+        _files.MemberState = folder => OpenProject is not { IsSolution: true } solution || SamePath(folder, solution.Folder) || !File.Exists(Path.Combine(folder, Projects.SinewProject.FileName))
+            ? null
+            : IsMember(folder);
         _tasks = new TasksView();
+        _tasks.ManageItems = ManageMenuItems;
+        _tasks.MemberOpened += async folder =>
+        {
+            if (Projects.SinewProject.Load(folder)?.Entry is { } entry && File.Exists(Path.Combine(folder, entry)))
+            {
+                await OpenFileAsync(Path.Combine(folder, entry));
+            }
+            else if (File.Exists(Path.Combine(folder, Projects.SinewProject.FileName)))
+            {
+                await OpenFileAsync(Path.Combine(folder, Projects.SinewProject.FileName));
+            }
+        };
         _tasks.RunStarted += () => ShowTool("Tasks");
         _tests = new TestsView();
         _tests.FileOpened += async path => await OpenFromFilesAsync(path);
@@ -879,6 +894,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             list.Add(Command("Preferences", $"Theme: {theme.Label}", null, Sync(() => StudioSettings.ApplyTheme(theme.Id))));
         }
 
+        list.AddRange(ProjectCommands());
         _defaultCommands = list;
         return Keymaps.Keymap.Apply(list, Keymaps.Keymap.LoadPreset(), Keymaps.Keymap.LoadOwn());
     }

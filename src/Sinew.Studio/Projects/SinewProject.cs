@@ -111,7 +111,8 @@ internal sealed record SinewProject(string Folder, string Name, string? Entry, I
             entry = "src/main.snw";
         }
 
-        return new SinewProject(folder, label, entry, tasks, members, solution);
+        // Members may be listed over several lines, which the line-by-line reading above does not follow.
+        return new SinewProject(folder, label, entry, tasks, solution ? SolutionMembers.Read(text) : members, solution);
     }
 
     private static void SkipSpaces(string line, ref int pos)
