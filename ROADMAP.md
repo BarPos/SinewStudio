@@ -28,7 +28,7 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [x] Snapshots: a Snapshots pane lists `.sinew/snapshots` (newest first, with the files and queries each kept), takes a snapshot of the file in front, replays one, compares the file on today's data with a snapshot's, and deletes one (engine: `sinew snapshots`, BarPos/Sinew#39)
 - [x] SQL browser: the Databases pane lists the databases under [databases] with their kind and missing secrets, the tables and columns of each, opens a table's first rows in a data view (read sql in the console), inserts a read sql line, and lists and clears the query cache (engine: `sinew sql`, BarPos/Sinew#40)
 - [x] Live pane: Go live runs the file in front as `sinew watch` does (engine: `SinewEngine.RunLive`), lists the watched sources and when each last changed, redraws text and charts on a change, shows errors in place, and pauses, resumes, refreshes and stops
-- [ ] Git: changed files, diff, stage, signed commit through the system git
+- [x] Git: the Git pane lists changed files (staged and not), shows a file's diff, stages and unstages, and commits through the system git, so commit signing works as configured; git init for a new repository
 - [ ] Packages: browse the registry and GitHub, add, remove, upgrade, lock file, plugin permission prompts
 - [ ] Gate: v1.1 on the GitHub release
 
