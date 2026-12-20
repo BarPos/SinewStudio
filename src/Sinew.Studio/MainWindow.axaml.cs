@@ -670,10 +670,20 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         {
             var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Save the Sinew file",
-                SuggestedFileName = _file is null ? (IsNotebookOpen ? "untitled.snwnb" : "untitled.snw") : Path.GetFileName(_file),
-                DefaultExtension = IsNotebookOpen ? "snwnb" : "snw",
-                FileTypeChoices = IsNotebookOpen ? [NotebookFiles] : [SinewFiles],
+                Title = "Save " + _active.Name,
+                SuggestedFileName = _active.Name,
+                DefaultExtension = _active.Kind switch
+                {
+                    FileKind.Notebook => "snwnb",
+                    FileKind.Sinew => "snw",
+                    _ => Path.GetExtension(_active.Name).TrimStart('.'),
+                },
+                FileTypeChoices = _active.Kind switch
+                {
+                    FileKind.Notebook => [NotebookFiles],
+                    FileKind.Sinew => [SinewFiles],
+                    _ => [FilePickerFileTypes.All],
+                },
                 ShowOverwritePrompt = true,
             });
             path = picked?.TryGetLocalPath();
@@ -1730,12 +1740,6 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     private async Task OpenFromFilesAsync(string path)
     {
-        if (!path.EndsWith(".snw", StringComparison.OrdinalIgnoreCase) && !NotebookText.IsNotebook(path))
-        {
-            SetStatus($"Studio opens Sinew scripts (.snw) and notebooks (.snwnb); {Path.GetFileName(path)} is neither");
-            return;
-        }
-
         try
         {
             await OpenFileAsync(path);
