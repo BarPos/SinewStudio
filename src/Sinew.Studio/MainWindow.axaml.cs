@@ -104,7 +104,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _file = file;
         // Questions from scripts (ask, confirm, choose) open a dialog over this window.
         var questions = new DialogUserInput(() => this, text => _console!.WriteOutput(text), () => Dispatcher.UIThread.Post(() => CancelRun()));
-        _session = new SessionHost(file is null ? _project : Path.GetDirectoryName(file), questions);
+        _session = new SessionHost(file is null ? _project : Path.GetDirectoryName(file), questions, _project);
 
         string? startText = file is not null && File.Exists(file) ? File.ReadAllText(file) : null;
         var first = AddOpenFile(file, startText ?? SampleCode, startText);
@@ -1338,6 +1338,12 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     internal ReportsView ReportsPane => _reports;
 
+    /// <summary>
+    /// The folder relative file names in a run are read from: the folder of the file in front (also for the console),
+    /// else the project folder, else the folder the session started in.
+    /// </summary>
+    internal string? RunFolder => _active.Path is { } path ? Path.GetDirectoryName(path) : _project;
+
     /// <summary>Runs code in the console session and shows what it produced in the panes.</summary>
     internal async Task<RunOutcome> RunAsync(string code)
     {
@@ -1349,7 +1355,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         RunOutcome outcome;
         try
         {
-            outcome = await _session.RunAsync(code, cancellationToken: cancel.Token);
+            outcome = await _session.RunAsync(code, cancellationToken: cancel.Token, baseDirectory: RunFolder);
         }
         catch (OperationCanceledException)
         {
@@ -1727,6 +1733,37 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         ShowProject();
         Watch();
         SetStatus($"Opened the folder {_project}" + (_agent.Session is null ? "" : "; reconnect the agent to work there"));
+        _projectSwitch = UseProjectAsync(_project);
+    }
+
+    /// <summary>The move of the session to the project of the folder just opened, for the smoke test.</summary>
+    internal Task ProjectSwitch => _projectSwitch;
+
+    private Task _projectSwitch = Task.CompletedTask;
+
+    /// <summary>
+    /// Moves the console session to the project of <paramref name="folder"/>, so project_dir(), solution_dir() and the
+    /// project's settings, secrets and packages apply. Another project means a fresh session, as in RStudio.
+    /// </summary>
+    private async Task UseProjectAsync(string folder)
+    {
+        try
+        {
+            if (!await _session.UseProjectAsync(folder))
+            {
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or FormatException)
+        {
+            SetStatus($"Could not use the project in {folder}: {ex.Message}");
+            return;
+        }
+
+        CloseValueTabs(_dataViews.Keys.Concat(_valueViews.Keys).ToList());
+        await RefreshEnvironmentAsync();
+        string where = _session.ProjectDirectory is { } project ? $"the project {Path.GetFileName(project)}" : folder;
+        _console.WriteOutput($"(new session for {where})\n");
     }
 
     private async Task OpenFolderAsync()

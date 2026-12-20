@@ -9,26 +9,35 @@ namespace Sinew.Studio.Session;
 /// </summary>
 internal sealed class SessionHost : IDisposable
 {
-    private readonly SinewEngine _engine;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly StreamingWriter _output;
+    private readonly IUserInput? _userInput;
+    private SinewEngine _engine;
     private bool _disposed;
 
-    public SessionHost(string? baseDirectory = null, IUserInput? userInput = null)
+    /// <param name="baseDirectory">The folder relative file names are read from at first.</param>
+    /// <param name="userInput">Answers ask() and the other questions a script asks.</param>
+    /// <param name="projectPath">
+    /// Where to look for the project (sinew.toml) and its solution; the base folder when null.
+    /// </param>
+    public SessionHost(string? baseDirectory = null, IUserInput? userInput = null, string? projectPath = null)
     {
-        BaseDirectory = baseDirectory ?? Environment.CurrentDirectory;
+        _userInput = userInput;
         _output = new StreamingWriter(this);
-        _engine = SinewEngine.Create(new SinewOptions
-        {
-            BaseDirectory = BaseDirectory,
-            AllowRebinding = true,
-            TerminalWidth = 100,
-            // show draws charts as PNGs in the kitty protocol; the writer takes them out of the text for Plots.
-            TerminalGraphics = "kitty",
-            Output = _output,
-            UserInput = userInput,
-        });
+        _engine = CreateEngine(baseDirectory ?? Environment.CurrentDirectory, projectPath);
     }
+
+    private SinewEngine CreateEngine(string baseDirectory, string? projectPath) => SinewEngine.Create(new SinewOptions
+    {
+        BaseDirectory = baseDirectory,
+        ProjectPath = projectPath,
+        AllowRebinding = true,
+        TerminalWidth = 100,
+        // show draws charts as PNGs in the kitty protocol; the writer takes them out of the text for Plots.
+        TerminalGraphics = "kitty",
+        Output = _output,
+        UserInput = _userInput,
+    });
 
     /// <summary>The text a run prints, as it prints it. Raised on the worker thread.</summary>
     public event Action<string>? OutputWritten;
@@ -42,16 +51,73 @@ internal sealed class SessionHost : IDisposable
     /// <summary>The message a cancelled run reports as its error.</summary>
     public const string CancelledMessage = "The run was cancelled.";
 
-    /// <summary>The folder relative file names are read from.</summary>
-    public string BaseDirectory { get; }
+    /// <summary>
+    /// The folder relative file names are read from. Studio sets it to the folder of the file a run comes from, so
+    /// <c>read "data.csv"</c> in a script reads the file next to it.
+    /// </summary>
+    public string BaseDirectory
+    {
+        get => _engine.BaseDirectory;
+        set => _engine.BaseDirectory = value;
+    }
 
-    /// <summary>Runs <paramref name="code"/> in the session and returns what it produced.</summary>
-    public async Task<RunOutcome> RunAsync(string code, string sourceName = "<console>", CancellationToken cancellationToken = default)
+    /// <summary>The project folder (with sinew.toml) the session uses, which project_dir() returns; null outside a project.</summary>
+    public string? ProjectDirectory => _engine.ProjectDirectory;
+
+    /// <summary>The solution folder the project belongs to, which solution_dir() returns; null when there is none.</summary>
+    public string? SolutionDirectory => _engine.SolutionDirectory;
+
+    /// <summary>
+    /// Moves the session to the project around <paramref name="folder"/>: its settings, secrets, packages and
+    /// project_dir(). When that is another project than the session's, the session starts afresh (its values are
+    /// removed, as when RStudio opens another project) and this returns true; otherwise nothing changes.
+    /// </summary>
+    public async Task<bool> UseProjectAsync(string folder, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            return await Task.Run(() =>
+            {
+                var candidate = CreateEngine(folder, folder);
+                if (SamePath(candidate.ProjectDirectory, _engine.ProjectDirectory))
+                {
+                    candidate.Dispose();
+                    return false;
+                }
+
+                var old = _engine;
+                _engine = candidate;
+                old.Dispose();
+                return true;
+            }, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static bool SamePath(string? a, string? b)
+        => a is null || b is null
+            ? a == b
+            : string.Equals(Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar), Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar),
+                OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Runs <paramref name="code"/> in the session and returns what it produced.</summary>
+    /// <param name="baseDirectory">When set, the folder relative file names are read from, from this run on.</param>
+    public async Task<RunOutcome> RunAsync(string code, string sourceName = "<console>", CancellationToken cancellationToken = default, string? baseDirectory = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (baseDirectory is not null && Directory.Exists(baseDirectory))
+            {
+                _engine.BaseDirectory = baseDirectory;
+            }
+
             return await Task.Run(() => RunNow(code, sourceName, cancellationToken), CancellationToken.None).ConfigureAwait(false);
         }
         finally
