@@ -774,6 +774,96 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         SetStatus($"Saved {path}");
     }
 
+    /// <summary>Asks for a new name for the name under the cursor and renames it everywhere in the file (F2).</summary>
+    internal async Task<int> RenameSymbolAsync(string? newName)
+    {
+        if (_active.Kind != FileKind.Sinew)
+        {
+            SetStatus("Rename works in Sinew files");
+            return 0;
+        }
+
+        try
+        {
+            string name = await _language.RenameTargetAsync();
+            newName ??= await Dialogs.AskTextAsync(this, "Rename", $"New name for {name}, everywhere in this file:", name, "Rename");
+            if (string.IsNullOrWhiteSpace(newName) || newName.Trim() == name)
+            {
+                return 0;
+            }
+
+            int count = await _language.RenameAsync(newName.Trim());
+            SetStatus($"Renamed {name} to {newName.Trim()} in {count} place{(count == 1 ? "" : "s")}; Ctrl+Z undoes it");
+            return count;
+        }
+        catch (Lsp.LspException ex)
+        {
+            SetStatus(ex.Message.StartsWith("unknown method", StringComparison.Ordinal) ? "Rename needs a newer sinew" : ex.Message);
+            return 0;
+        }
+    }
+
+    private Task RenameSymbolAsync() => RenameSymbolAsync(null);
+
+    private async Task GoToDefinitionAsync()
+    {
+        if (_active.Kind != FileKind.Sinew || !await _language.GoToDefinitionAsync())
+        {
+            SetStatus("No definition here: go to definition works on names this file binds");
+        }
+    }
+
+    /// <summary>Marks every place of the name under the cursor and lists them in a menu that jumps to each (Shift+F12).</summary>
+    internal async Task<IReadOnlyList<Editor.SymbolPlace>> FindReferencesAsync(bool showMenu)
+    {
+        var places = _active.Kind == FileKind.Sinew ? await _language.PlacesAtCaretAsync() : [];
+        if (places.Count == 0)
+        {
+            SetStatus("No references here: find references works on names this file binds");
+            return places;
+        }
+
+        await _language.HighlightAtCaretAsync();
+        var document = _editor.Document;
+        string name = document.GetText(places[0].Start, places[0].Length);
+        SetStatus($"{name}: {places.Count} place{(places.Count == 1 ? "" : "s")}, bound on line{(places.Count(p => p.IsBinding) == 1 ? "" : "s")} {string.Join(", ", places.Where(p => p.IsBinding).Select(p => document.GetLineByOffset(p.Start).LineNumber))}");
+        if (showMenu)
+        {
+            var menu = new MenuFlyout
+            {
+                // Under the cursor: anchored at the editor's top left, moved to the caret.
+                Placement = Avalonia.Controls.PlacementMode.AnchorAndGravity,
+                PlacementAnchor = Avalonia.Controls.Primitives.PopupPositioning.PopupAnchor.TopLeft,
+                PlacementGravity = Avalonia.Controls.Primitives.PopupPositioning.PopupGravity.BottomRight,
+            };
+            Ui.Fill(menu, [.. places.Select(place =>
+            {
+                var line = document.GetLineByOffset(place.Start);
+                string text = document.GetText(line.Offset, line.Length).Trim();
+                if (text.Length > 60)
+                {
+                    text = text[..57] + "…";
+                }
+
+                return (MenuItem?)Ui.Item($"{line.LineNumber}{(place.IsBinding ? " (bound)" : "")}:  {text}", () =>
+                {
+                    _editor.CaretOffset = place.Start;
+                    _editor.TextArea.Caret.BringCaretToView();
+                    _editor.Focus();
+                });
+            })]);
+            var caret = _editor.TextArea.Caret.CalculateCaretRectangle();
+            var at = _editor.TextArea.TextView.TranslatePoint(caret.BottomLeft - _editor.TextArea.TextView.ScrollOffset, _editor) ?? default;
+            menu.HorizontalOffset = at.X;
+            menu.VerticalOffset = at.Y;
+            menu.ShowAt(_editor);
+        }
+
+        return places;
+    }
+
+    private Task FindReferencesAsync() => FindReferencesAsync(showMenu: true);
+
     private async Task FormatAsync()
     {
         if (!_language.IsConnected)
@@ -866,6 +956,9 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("File", "Save as…", new(Key.S, Command: true, Shift: true), () => SaveAsync(saveAs: true)),
             Command("Edit", "Format the file", new(Key.F, Shift: true, Alt: true), FormatAsync),
             Command("Edit", "Suggest code with AI (Alt+\\)", null, () => _inline.RequestAsync()),
+            Command("Edit", "Rename the name…", new(Key.F2), RenameSymbolAsync),
+            Command("Go", "Go to definition", new(Key.F12), GoToDefinitionAsync),
+            Command("Go", "Find references", new(Key.F12, Shift: true), FindReferencesAsync),
             Command("View", "Show Plots", null, Sync(() => ShowTool("Plots"))),
             Command("View", "Show Reports", null, Sync(ShowReportsPane)),
             Command("View", "Show Environment", null, Sync(() => ShowTool("Environment"))),
