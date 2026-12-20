@@ -63,25 +63,30 @@ internal static class Ui
     }
 
     /// <summary>Replaces the items of <paramref name="menu"/>, as <see cref="Menu"/> lays them out.</summary>
-    public static void Fill(ContextMenu menu, params MenuItem?[] items)
+    public static void Fill(ContextMenu menu, params MenuItem?[] items) => Fill(menu.Items, items);
+
+    /// <summary>Replaces the items of a drop-down <paramref name="menu"/>, as <see cref="Menu"/> lays them out.</summary>
+    public static void Fill(MenuFlyout menu, params MenuItem?[] items) => Fill(menu.Items, items);
+
+    private static void Fill(ItemCollection menu, MenuItem?[] items)
     {
-        menu.Items.Clear();
+        menu.Clear();
         bool separate = false;
         foreach (var item in items)
         {
             if (item is null)
             {
-                separate = menu.Items.Count > 0;
+                separate = menu.Count > 0;
                 continue;
             }
 
             if (separate)
             {
-                menu.Items.Add(new Separator());
+                menu.Add(new Separator());
                 separate = false;
             }
 
-            menu.Items.Add(item);
+            menu.Add(item);
         }
     }
 }

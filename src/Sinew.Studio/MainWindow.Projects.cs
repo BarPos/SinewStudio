@@ -24,7 +24,10 @@ public sealed partial class MainWindow
         yield return Command("Add a package…", () => PackageAsync("add"));
         yield return Command("Remove a package…", () => PackageAsync("remove"));
         yield return Command("Install the packages (sinew install)", () => PackageAsync("install"));
-        yield return Command("Edit the project settings (sinew.toml)", EditSettingsAsync);
+        yield return Command("Project settings…", () => { OpenProjectSettings(); return Task.CompletedTask; });
+        yield return Command("Edit sinew.toml as text", EditSettingsAsync);
+        yield return Command("Add a task…", () => AddTaskAsync());
+        yield return Command("New test…", () => NewTestAsync());
     }
 
     /// <summary>The Tasks pane's Manage menu, fitted to the folder that is open.</summary>
@@ -44,7 +47,10 @@ public sealed partial class MainWindow
             single ? Run("Remove a package…", () => PackageAsync("remove")) : null,
             single ? Run("Install the packages", () => PackageAsync("install")) : null,
             null,
-            project is not null ? Run("Edit sinew.toml", EditSettingsAsync) : null,
+            project is not null ? Ui.Item(solution ? "Solution settings…" : "Project settings…", () => OpenProjectSettings()) : null,
+            project is not null ? Run("Add a task…", () => AddTaskAsync()) : null,
+            single ? Run("New test…", () => NewTestAsync()) : null,
+            project is not null ? Run("Edit sinew.toml as text", EditSettingsAsync) : null,
         ];
     }
 
@@ -178,6 +184,156 @@ public sealed partial class MainWindow
         int code = await _tasks.RunAsync(arguments, name is null ? "Install the packages" : $"{char.ToUpperInvariant(verb[0])}{verb[1..]} {name.Trim()}");
         ShowProject();
         SetStatus(code == 0 ? $"sinew {string.Join(' ', arguments)}: done in {project.Name}" : $"sinew {string.Join(' ', arguments)} failed; see Tasks");
+    }
+
+    private ProjectSettingsWindow? _projectSettings;
+
+    /// <summary>Opens the settings form of the open project or solution, on <paramref name="page"/>.</summary>
+    internal ProjectSettingsWindow? OpenProjectSettings(string page = ProjectSettingsWindow.General)
+    {
+        if (OpenProject is not { } project)
+        {
+            SetStatus("The open folder has no sinew.toml: make a project first (Tasks, Manage, New project)");
+            return null;
+        }
+
+        string file = Path.Combine(project.Folder, SinewProject.FileName);
+        if (_projectSettings is { } open)
+        {
+            open.ShowPage(page);
+            open.Activate();
+            return open;
+        }
+
+        var window = _projectSettings = new ProjectSettingsWindow(file, page);
+        window.PickFolder = () => PickFolderAsync("Pick a project folder to add");
+        window.Saved += () =>
+        {
+            ShowProject();
+            SetStatus($"Saved the settings of {project.Name}");
+        };
+        window.OpenAsText += () => _ = OpenFileAsync(file);
+        window.Closed += (_, _) => _projectSettings = null;
+        window.Show(this);
+        return window;
+    }
+
+    /// <summary>Asks for a task's name and commands and adds it to [tasks] in the open project's sinew.toml.</summary>
+    internal async Task<bool> AddTaskAsync(string? name = null, string? command = null)
+    {
+        if (OpenProject is not { } project)
+        {
+            SetStatus("The open folder has no sinew.toml: make a project first (Tasks, Manage, New project)");
+            return false;
+        }
+
+        name ??= await Dialogs.AskTextAsync(this, "Add a task", "Name of the task (letters, digits, - and _), such as ci or monthly:", "", "Next");
+        name = name?.Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            return false;
+        }
+
+        if (!TomlEdit.IsBareKey(name))
+        {
+            SetStatus($"{name} cannot name a task: use letters, digits, - and _");
+            return false;
+        }
+
+        if (project.Tasks.Any(t => t.Name == name))
+        {
+            SetStatus($"There is already a task named {name}; change it in the project settings");
+            OpenProjectSettings(ProjectSettingsWindow.TasksPage);
+            return false;
+        }
+
+        string suggestion = project.Entry is { } entry ? $"run {entry}" : "check && test";
+        command ??= await Dialogs.AskTextAsync(this, "Add a task", $"What {name} runs: sinew commands separated by &&, such as check && test or run src/report.snw:", suggestion, "Add");
+        command = command?.Trim();
+        if (string.IsNullOrEmpty(command))
+        {
+            return false;
+        }
+
+        string file = Path.Combine(project.Folder, SinewProject.FileName);
+        string text = await File.ReadAllTextAsync(file);
+        await File.WriteAllTextAsync(file, TomlEdit.Set(text, ProjectSettings.Tasks, name, TomlEdit.Quote(command)));
+        ShowProject();
+        ShowTool("Tasks");
+        SetStatus($"Added the task {name}");
+        return true;
+    }
+
+    /// <summary>Takes the task <paramref name="name"/> out of the open project's sinew.toml, after asking.</summary>
+    private async Task RemoveTaskAsync(string name)
+    {
+        if (OpenProject is not { } project)
+        {
+            return;
+        }
+
+        if (await Dialogs.ChooseAsync(this, "Remove the task", $"Remove the task {name} from sinew.toml?", "Remove", "Cancel") != "Remove")
+        {
+            return;
+        }
+
+        string file = Path.Combine(project.Folder, SinewProject.FileName);
+        string text = await File.ReadAllTextAsync(file);
+        await File.WriteAllTextAsync(file, TomlEdit.Set(text, ProjectSettings.Tasks, name, null));
+        ShowProject();
+        SetStatus($"Removed the task {name}");
+    }
+
+    /// <summary>
+    /// Makes tests/<paramref name="name"/>.snw in the open project with an example expect, and opens it. It passes when
+    /// it runs without an error; Update in the Tests pane turns it into a golden test.
+    /// </summary>
+    internal async Task<string?> NewTestAsync(string? name = null)
+    {
+        if (SinewProject.Load(_project) is not { IsSolution: false } project)
+        {
+            SetStatus("Open a project folder first: tests live in its tests folder");
+            return null;
+        }
+
+        name ??= await Dialogs.AskTextAsync(this, "New test", "Name of the test (letters, digits, - and _), such as totals:", "", "Create");
+        name = name?.Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            return null;
+        }
+
+        if (name.EndsWith(".snw", StringComparison.OrdinalIgnoreCase))
+        {
+            name = name[..^4];
+        }
+
+        if (!TomlEdit.IsBareKey(name))
+        {
+            SetStatus($"{name} cannot name a test: use letters, digits, - and _");
+            return null;
+        }
+
+        string file = Path.Combine(project.TestsFolder, name + ".snw");
+        if (File.Exists(file))
+        {
+            SetStatus($"tests/{name}.snw already exists");
+            await OpenFileAsync(file);
+            return null;
+        }
+
+        Directory.CreateDirectory(project.TestsFolder);
+        await File.WriteAllTextAsync(file,
+            $"# Test {name}: it passes when it runs without an error and every expect holds.\n" +
+            "# Update in the Tests pane saves what it prints as " + name + ".out; from then on the output must match too.\n" +
+            "\n" +
+            "total = 2 + 3\n" +
+            "expect total == 5\n");
+        ShowProject();
+        await OpenFileAsync(file);
+        ShowTool("Tests");
+        SetStatus($"Made tests/{name}.snw; Run in the Tests pane runs it");
+        return file;
     }
 
     private async Task EditSettingsAsync()

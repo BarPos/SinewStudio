@@ -518,6 +518,24 @@ internal static class SmokeTest
                 }
             }
 
+            {
+                // Menus must open with their items laid out, not as an empty sliver.
+                window.ShowTool("Tasks");
+                await Task.Delay(300);
+                var flyout = window.TasksPane.ManageFlyout;
+                window.TasksPane.ManageButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+                var first = flyout.Items.OfType<Avalonia.Controls.MenuItem>().FirstOrDefault();
+                await WaitUntilAsync(() => first is not null && first.Bounds.Width > 50);
+                Check("the Manage menu opens with its items", flyout.IsOpen && first is not null && first.Bounds.Width > 50, $"{flyout.Items.Count} items, {first?.Bounds.Width} wide");
+                flyout.Hide();
+
+                var editorMenu = window.Editor.TextArea.ContextMenu!;
+                window.Editor.TextArea.RaiseEvent(new Avalonia.Input.ContextRequestedEventArgs());
+                await WaitUntilAsync(() => editorMenu.Bounds.Width > 50);
+                Check("right-click menus open with their items", editorMenu.IsOpen && editorMenu.Bounds.Width > 50, $"{editorMenu.Items.Count} items, {editorMenu.Bounds.Width} wide");
+                editorMenu.Close();
+            }
+
             // Clear all asks first; answering Remove all empties the session.
             var clearing = window.ClearEnvironmentAsync(confirm: true);
             await WaitUntilAsync(() => Views.Dialogs.Pending is not null);
@@ -591,6 +609,48 @@ internal static class SmokeTest
                     bool memberBack = sales is not null && await window.SetMemberAsync(sales, member: true) && window.OpenProject?.Members.Count == 1;
                     Check("new solution and project, members kept", shop is not null && members is ["sales"] && entryOpen && memberOut && memberBack && window.TasksPane.Project?.IsSolution == true,
                         $"{shop} {sales} members: {string.Join(", ", members)}, entry open {entryOpen}, removed {memberOut}, added {memberBack}");
+
+                    if (shop is not null && sales is not null)
+                    {
+                        // The solution's settings form lists its members.
+                        var solutionForm = window.OpenProjectSettings();
+                        Check("solution settings show the members", solutionForm?.Values is { IsSolution: true, Members: ["sales"] }, string.Join(", ", solutionForm?.Values.Members ?? []));
+                        solutionForm?.Close();
+
+                        // In the project: a task and a test added from Studio, and a setting changed in the form.
+                        window.OpenFolder(sales);
+                        await window.ProjectSwitch;
+                        bool taskAdded = await window.AddTaskAsync("report", "run src/main.snw");
+                        bool taskShown = window.TasksPane.Project?.Tasks.Any(t => t.Name == "report") == true;
+                        int reportCode = taskShown ? await window.TasksPane.RunTaskAsync("report") : -1;
+                        Check("adds a task and runs it", taskAdded && taskShown && reportCode == 0, $"added {taskAdded}, shown {taskShown}, exit {reportCode}");
+
+                        string? test = await window.NewTestAsync("totals");
+                        int newTestCode = test is null ? -1 : await window.TestsPane.RunAsync(test);
+                        Check("makes a new test that passes", test is not null && window.ActiveFile.Path == test && newTestCode == 0, $"{test} exit {newTestCode}: {window.TestsPane.Summary}");
+
+                        var form = window.OpenProjectSettings(Views.ProjectSettingsWindow.SettingsPage);
+                        bool saved = false;
+                        if (form is not null)
+                        {
+                            await Task.Delay(500);
+                            if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } formShot)
+                            {
+                                SaveScreenshot(form, Path.ChangeExtension(formShot, null) + "-project-settings.png");
+                                form.ShowPage(Views.ProjectSettingsWindow.TasksPage);
+                                await Task.Delay(300);
+                                SaveScreenshot(form, Path.ChangeExtension(formShot, null) + "-project-tasks.png");
+                            }
+
+                            form.Values.Values[Projects.SettingField.All.Single(f => f.Table == "settings" && f.Key == "locale")] = "pl-PL";
+                            form.Values.Tables[Projects.ProjectSettings.Tasks].RemoveAll(t => t.Key == "report");
+                            saved = await form.SaveAsync(close: true);
+                        }
+
+                        string toml = File.ReadAllText(Path.Combine(sales, "sinew.toml"));
+                        Check("project settings form saves sinew.toml", saved && toml.Contains("locale = \"pl-PL\"", StringComparison.Ordinal) && !toml.Contains("report", StringComparison.Ordinal) && window.TasksPane.Project?.Tasks.Count == 0,
+                            toml.ReplaceLineEndings(" | "));
+                    }
                 }
             }
 
