@@ -31,6 +31,9 @@ internal sealed class ProjectSettingsWindow : Window
     /// <summary>Raised after the file was saved.</summary>
     public event Action? Saved;
 
+    /// <summary>Raised after the project was added to the solution around it.</summary>
+    public event Action<string>? JoinedSolution;
+
     /// <summary>Raised when the person asks to edit the file as text.</summary>
     public event Action? OpenAsText;
 
@@ -41,7 +44,7 @@ internal sealed class ProjectSettingsWindow : Window
     {
         _file = file;
         _read = File.ReadAllText(file);
-        _settings = ProjectSettings.Read(_read);
+        _settings = ProjectSettings.Read(_read, file);
         string folder = Path.GetFileName(Path.GetDirectoryName(file)) ?? "";
         Title = $"{(_settings.IsSolution ? "Solution" : "Project")} settings: {folder} - Sinew Studio";
         Width = 760;
@@ -92,6 +95,9 @@ internal sealed class ProjectSettingsWindow : Window
         ShowPage(_sections.SelectedItem as string ?? General);
     }
 
+    /// <summary>The sinew.toml the form edits.</summary>
+    internal string FilePath => _file;
+
     /// <summary>The values being edited, for the smoke test.</summary>
     internal ProjectSettings Values => _settings;
 
@@ -105,7 +111,9 @@ internal sealed class ProjectSettingsWindow : Window
 
         _page.Content = page switch
         {
-            SettingsPage => FieldsPage("Settings", "Settings of the data and of how programs run. Empty means Sinew's default; a value written in code beats these.", "Settings"),
+            SettingsPage => FieldsPage("Settings", _settings.Solution is null
+                ? "Settings of the data and of how programs run. Empty means Sinew's default; a value written in code beats these."
+                : "Settings of the data and of how programs run. A value written in code beats these.", "Settings"),
             TasksPage => ListPage(ProjectSettings.Tasks, "Tasks", "A task is a list of sinew commands separated by &&, such as check && test. Run them from the Tasks pane.", "Name", "Commands", "run src/main.snw"),
             PackagesPage => ListPage(ProjectSettings.Dependencies, "Packages", "A version from the registry (^2.1), or an inline table such as { path = \"../common\" }. Run Install the packages after a change.", "Package", "Version", "^1.0"),
             DatabasesPage => ListPage(ProjectSettings.Databases, "Databases", "Names for read sql and watch sql. Write ${NAME} for a password kept in .env, never the password itself.", "Name", "Connection", "data/local.db"),
@@ -181,36 +189,146 @@ internal sealed class ProjectSettingsWindow : Window
             row++;
         }
 
-        return new StackPanel { Spacing = 12, Children = { Heading(title), Note(note), grid } };
+        var page = new StackPanel { Spacing = 12, Children = { Heading(title) } };
+        if (group == "Settings" && SolutionBanner() is { } banner)
+        {
+            page.Children.Add(banner);
+        }
+
+        page.Children.Add(Note(note));
+        page.Children.Add(grid);
+        return page;
+    }
+
+    /// <summary>What the person should know about the solution around this file, for the Settings page.</summary>
+    private Control? SolutionBanner()
+    {
+        if (_settings.IsSolution)
+        {
+            return Note(_settings.Members.Count == 0
+                ? "Projects you add to this solution (Members) use these settings unless they set their own."
+                : $"Every member ({string.Join(", ", _settings.Members)}) uses these settings unless it sets its own; a setting a member sets says so under it.");
+        }
+
+        if (_settings.Solution is { } solution)
+        {
+            return Note($"This project is in the solution {solution.Name}. A setting left empty here uses the solution's value, shown under it; a value set here wins for this project only.");
+        }
+
+        if (_settings.UnlistedIn is not { } outside)
+        {
+            return null;
+        }
+
+        var join = new Button { Content = $"Add it to {outside.Name}", HorizontalAlignment = HorizontalAlignment.Left };
+        join.Click += async (_, _) => await JoinSolutionAsync(outside);
+        return new Border
+        {
+            Classes = { "card" },
+            BorderBrush = Application.Current?.FindResource("StudioBorderBrush") as IBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(12, 10),
+            Child = new StackPanel
+            {
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        TextWrapping = TextWrapping.Wrap,
+                        Text = $"This project is inside the folder of the solution {outside.Name}, but the solution does not list it as a member, so the solution's settings do not apply to it.",
+                    },
+                    join,
+                },
+            },
+        };
+    }
+
+    /// <summary>Adds this project to the members of the solution around it and shows the settings it now gets.</summary>
+    internal async Task JoinSolutionAsync(SinewProject solution)
+    {
+        string solutionFile = Path.Combine(solution.Folder, SinewProject.FileName);
+        string project = Path.GetDirectoryName(Path.GetFullPath(_file))!;
+        string member = Path.GetRelativePath(solution.Folder, project).Replace('\\', '/');
+        try
+        {
+            string text = await File.ReadAllTextAsync(solutionFile);
+            await File.WriteAllTextAsync(solutionFile, SolutionMembers.Add(text, member));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _problem.Text = "Could not change the solution: " + ex.Message;
+            return;
+        }
+
+        _settings.ReadSurroundings(project);
+        ShowPage(_sections.SelectedItem as string ?? SettingsPage);
+        JoinedSolution?.Invoke(solution.Name);
     }
 
     private Control Editor(SettingField field)
     {
         string value = _settings.Values.GetValueOrDefault(field, "");
+        string? inherited = _settings.Inherited.GetValueOrDefault(field);
+        string Label(string word) => field.Kind == SettingKind.Switch ? word == "true" ? "On" : "Off" : word;
+        var hint = new TextBlock { Classes = { "muted" }, FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
+        var reset = Ui.Small("Use the solution's", "Take this setting out of this project's sinew.toml, so the solution's value applies");
+        Control control;
+        Action clear;
         switch (field.Kind)
         {
             case SettingKind.Choice:
             case SettingKind.Switch:
             {
                 string[] words = field.Kind == SettingKind.Switch ? ["true", "false"] : field.Choices ?? [];
-                string Label(string word) => field.Kind == SettingKind.Switch ? word == "true" ? "On" : "Off" : word;
-                var items = words.Select(Label).Prepend("Default").ToArray();
+                string empty = inherited is null ? "Default" : $"The solution's ({Label(inherited)})";
+                var items = words.Select(Label).Prepend(empty).ToArray();
                 var box = new ComboBox { ItemsSource = items, SelectedIndex = Array.IndexOf(words, value) + 1, MinWidth = 160, VerticalAlignment = VerticalAlignment.Center };
-                box.SelectionChanged += (_, _) => _settings.Values[field] = box.SelectedIndex <= 0 ? "" : words[box.SelectedIndex - 1];
-                return box;
+                box.SelectionChanged += (_, _) =>
+                {
+                    _settings.Values[field] = box.SelectedIndex <= 0 ? "" : words[box.SelectedIndex - 1];
+                    Explain();
+                };
+                control = box;
+                clear = () => box.SelectedIndex = 0;
+                break;
             }
 
             default:
             {
-                var box = new TextBox { Text = value, PlaceholderText = field.Example, VerticalAlignment = VerticalAlignment.Center };
+                var box = new TextBox { Text = value, PlaceholderText = inherited ?? field.Example, VerticalAlignment = VerticalAlignment.Center };
                 box.TextChanged += (_, _) =>
                 {
                     _settings.Values[field] = box.Text ?? "";
                     _problem.Text = "";
+                    Explain();
                 };
-                return box;
+                control = box;
+                clear = () => box.Text = "";
+                break;
             }
         }
+
+        reset.Click += (_, _) => clear();
+        void Explain()
+        {
+            string now = _settings.Values.GetValueOrDefault(field, "").Trim();
+            reset.IsVisible = inherited is not null && now.Length > 0;
+            hint.Text = inherited is not null
+                ? now.Length == 0 ? $"From the solution {_settings.Solution!.Name}: {Label(inherited)}" : $"Overrides the solution's {Label(inherited)}"
+                : _settings.SetByMembers.TryGetValue(field, out var members) ? $"Set differently in {string.Join(", ", members)}" : "";
+            hint.IsVisible = hint.Text.Length > 0;
+        }
+
+        Explain();
+        var row = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(reset, Avalonia.Controls.Dock.Right);
+        reset.Margin = new Thickness(8, 0, 0, 0);
+        reset.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(reset);
+        row.Children.Add(control);
+        return new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { row, hint } };
     }
 
     private Control ListPage(string table, string title, string note, string keyLabel, string valueLabel, string example)

@@ -212,7 +212,7 @@ internal sealed class ProjectView : DockPanel
                 yield break;
             }
 
-            var item = new TreeViewItem { Header = Row("▸", Path.GetFileName(child), folder: true), Tag = child };
+            var item = new TreeViewItem { Header = Row("▸", Path.GetFileName(child), folder: true, ProjectNote(child)), Tag = child };
             item.ContextMenu = MenuFor(child, folder: true);
             foreach (var grandchild in Items(child))
             {
@@ -245,16 +245,50 @@ internal sealed class ProjectView : DockPanel
         }
     }
 
-    private static Control Row(string mark, string name, bool folder) => new StackPanel
+    /// <summary>
+    /// A word after a folder that holds a sinew.toml: project, or a warning when it sits in the open solution
+    /// without being one of its members (so the solution's settings do not reach it).
+    /// </summary>
+    internal string? ProjectNote(string folder)
     {
-        Orientation = Orientation.Horizontal,
-        Spacing = 6,
-        Children =
+        if (!File.Exists(Path.Combine(folder, "sinew.toml")))
         {
-            new TextBlock { Text = mark, Width = 12, TextAlignment = TextAlignment.Center, Classes = { folder ? "folder-mark" : mark is "S" or "N" ? "sinew-mark" : "file-mark" } },
-            new TextBlock { Text = name, FontWeight = folder ? FontWeight.Medium : FontWeight.Normal },
-        },
-    };
+            return null;
+        }
+
+        return MemberState?.Invoke(folder) switch
+        {
+            true => "project",
+            false => "not in the solution",
+            _ => Projects.SinewProject.Load(folder) is { IsSolution: true } ? "solution" : "project",
+        };
+    }
+
+    private static Control Row(string mark, string name, bool folder, string? note = null)
+    {
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Children =
+            {
+                new TextBlock { Text = mark, Width = 12, TextAlignment = TextAlignment.Center, Classes = { folder ? "folder-mark" : mark is "S" or "N" ? "sinew-mark" : "file-mark" } },
+                new TextBlock { Text = name, FontWeight = folder ? FontWeight.Medium : FontWeight.Normal },
+            },
+        };
+        if (note is not null)
+        {
+            var label = new TextBlock { Text = note, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Classes = { note == "not in the solution" ? "error-text" : "muted" } };
+            if (note == "not in the solution")
+            {
+                ToolTip.SetTip(label, "The solution does not list this project in its members, so its settings do not apply here. Right-click, Add to the solution.");
+            }
+
+            row.Children.Add(label);
+        }
+
+        return row;
+    }
 
     private static IEnumerable<TreeViewItem> Walk(IEnumerable<TreeViewItem> items)
     {

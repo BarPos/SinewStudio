@@ -84,8 +84,24 @@ internal sealed class ProjectSettings
         public string Value { get; set; } = value;
     }
 
+    /// <summary>The solution this project is a member of, whose settings it uses where it sets none; null when none.</summary>
+    public SinewProject? Solution { get; private set; }
+
+    /// <summary>
+    /// The solution whose folder holds this project although its members do not list it, so its settings do not
+    /// apply; null when there is none.
+    /// </summary>
+    public SinewProject? UnlistedIn { get; private set; }
+
+    /// <summary>For a project in a solution: the solution's value of each setting it writes.</summary>
+    public Dictionary<SettingField, string> Inherited { get; } = [];
+
+    /// <summary>For a solution: the members that write their own value of each setting, by name.</summary>
+    public Dictionary<SettingField, List<string>> SetByMembers { get; } = [];
+
     /// <summary>Reads the form's values from the text of a sinew.toml.</summary>
-    public static ProjectSettings Read(string text)
+    /// <param name="file">The path of the file, to find the solution around a project or the members of a solution.</param>
+    public static ProjectSettings Read(string text, string? file = null)
     {
         var settings = new ProjectSettings(text, TomlEdit.HasTable(text, "solution") && !TomlEdit.HasTable(text, "project"));
         foreach (var field in settings.Fields)
@@ -103,8 +119,96 @@ internal sealed class ProjectSettings
             settings.Members.AddRange(SolutionMembers.Read(text));
         }
 
+        if (file is not null)
+        {
+            settings.ReadSurroundings(Path.GetDirectoryName(Path.GetFullPath(file))!);
+        }
+
         return settings;
     }
+
+    /// <summary>
+    /// Finds what the settings of this file depend on: for a project, the solution above it (as sinew does: the
+    /// nearest sinew.toml above, when it is a solution that lists the project); for a solution, its members' own values.
+    /// </summary>
+    public void ReadSurroundings(string folder)
+    {
+        Solution = UnlistedIn = null;
+        Inherited.Clear();
+        SetByMembers.Clear();
+        if (IsSolution)
+        {
+            foreach (string member in Members)
+            {
+                string path = Path.Combine(folder, member, SinewProject.FileName);
+                if (Text(path) is not { } memberText)
+                {
+                    continue;
+                }
+
+                string name = SinewProject.Parse(Path.GetDirectoryName(path)!, memberText).Name;
+                foreach (var field in Fields.Where(f => f.Table is not ("project" or "solution")))
+                {
+                    if (Current(memberText, field).Length > 0)
+                    {
+                        (SetByMembers.TryGetValue(field, out var names) ? names : SetByMembers[field] = []).Add(name);
+                    }
+                }
+            }
+
+            return;
+        }
+
+        for (var dir = new DirectoryInfo(folder).Parent; dir is not null; dir = dir.Parent)
+        {
+            string path = Path.Combine(dir.FullName, SinewProject.FileName);
+            if (Text(path) is not { } parentText)
+            {
+                continue;
+            }
+
+            var parent = SinewProject.Parse(dir.FullName, parentText);
+            if (!parent.IsSolution)
+            {
+                return;
+            }
+
+            bool listed = parent.Members.Any(m => SamePath(Path.Combine(dir.FullName, m), folder));
+            if (!listed)
+            {
+                UnlistedIn = parent;
+                return;
+            }
+
+            Solution = parent;
+            foreach (var field in Fields)
+            {
+                if (Current(parentText, field) is { Length: > 0 } value)
+                {
+                    Inherited[field] = value;
+                }
+            }
+
+            return;
+        }
+    }
+
+    private static string? Text(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? File.ReadAllText(path) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static bool SamePath(string a, string b)
+        => string.Equals(Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
     /// <summary>What is wrong with the values, or null when they can be saved.</summary>
     public string? Problem()

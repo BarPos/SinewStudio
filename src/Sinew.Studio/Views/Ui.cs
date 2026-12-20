@@ -68,6 +68,9 @@ internal static class Ui
     /// <summary>Replaces the items of a drop-down <paramref name="menu"/>, as <see cref="Menu"/> lays them out.</summary>
     public static void Fill(MenuFlyout menu, params MenuItem?[] items) => Fill(menu.Items, items);
 
+    /// <summary>Replaces the items of the submenu <paramref name="menu"/>, as <see cref="Menu"/> lays them out.</summary>
+    public static void Fill(MenuItem menu, params MenuItem?[] items) => Fill(menu.Items, items);
+
     private static void Fill(ItemCollection menu, MenuItem?[] items)
     {
         menu.Clear();

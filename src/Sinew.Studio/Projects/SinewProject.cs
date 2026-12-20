@@ -48,6 +48,31 @@ internal sealed record SinewProject(string Folder, string Name, string? Entry, I
         return Parse(folder, text);
     }
 
+    /// <summary>
+    /// The project folder whose settings Sinew uses for a script in <paramref name="folder"/>: the nearest folder at
+    /// or above it with a sinew.toml, or null when that file is a solution's or there is none (as sinew does).
+    /// </summary>
+    public static string? ProjectFolderOf(string folder)
+    {
+        for (var dir = new DirectoryInfo(Path.GetFullPath(folder)); dir is not null; dir = dir.Parent)
+        {
+            string file = Path.Combine(dir.FullName, FileName);
+            if (File.Exists(file))
+            {
+                try
+                {
+                    return Parse(dir.FullName, File.ReadAllText(file)).IsSolution ? null : dir.FullName;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return null;
+                }
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Reads the keys Studio uses from the text of a sinew.toml.</summary>
     internal static SinewProject Parse(string folder, string text)
     {
