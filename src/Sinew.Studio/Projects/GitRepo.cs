@@ -80,7 +80,22 @@ internal static class GitRepo
     public static async Task<string?> FindRootAsync(string folder, CancellationToken cancel = default)
     {
         var result = await RunAsync(folder, ["rev-parse", "--show-toplevel"], cancel);
-        return result.Success && result.Output.Trim() is { Length: > 0 } root ? Path.GetFullPath(root) : null;
+        if (!result.Success || result.Output.Trim() is not { Length: > 0 } root)
+        {
+            return null;
+        }
+
+        // Git gives the real path (/private/var/… for /var/… on macOS, resolved links elsewhere).
+        // Keep the spelling of the folder that was opened when one of its parents is that top folder.
+        for (var dir = new DirectoryInfo(Path.GetFullPath(folder)); dir is not null; dir = dir.Parent)
+        {
+            if (Directory.Exists(Path.Combine(dir.FullName, ".git")) || File.Exists(Path.Combine(dir.FullName, ".git")))
+            {
+                return dir.FullName;
+            }
+        }
+
+        return Path.GetFullPath(root);
     }
 
     /// <summary>The status of the repository with top folder <paramref name="root"/>.</summary>

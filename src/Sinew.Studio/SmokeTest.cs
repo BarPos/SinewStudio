@@ -930,9 +930,15 @@ internal static class SmokeTest
             }
             try
             {
+                // Git writes its objects read-only, and Windows refuses to delete read-only files.
+                foreach (string file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+                {
+                    File.SetAttributes(file, FileAttributes.Normal);
+                }
+
                 Directory.Delete(folder, recursive: true);
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // Windows may still hold the watched folder open; it is a temporary folder.
             }

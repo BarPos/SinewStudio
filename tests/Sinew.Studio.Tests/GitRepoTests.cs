@@ -61,7 +61,7 @@ public sealed class GitRepoTests : IDisposable
         File.WriteAllText(Path.Combine(sub, "main.snw"), "print(1)\n");
 
         string? root = await GitRepo.FindRootAsync(sub, cancel: TestContext.Current.CancellationToken);
-        Assert.Equal(Path.GetFullPath(_dir).TrimEnd(Path.DirectorySeparatorChar), root?.TrimEnd(Path.DirectorySeparatorChar), ignoreCase: OperatingSystem.IsWindows() || OperatingSystem.IsMacOS());
+        Assert.Equal(Path.GetFullPath(_dir).TrimEnd(Path.DirectorySeparatorChar), root?.TrimEnd(Path.DirectorySeparatorChar), ignoreCase: OperatingSystem.IsWindows());
         root = _dir;
         Assert.Null(await GitRepo.SigningAsync(root, cancel: TestContext.Current.CancellationToken));
 
