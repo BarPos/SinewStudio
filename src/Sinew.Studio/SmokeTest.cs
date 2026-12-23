@@ -523,8 +523,14 @@ internal static class SmokeTest
                 await window.OpenFileAsync(data);
                 Check("CSV opens as text", window.ActiveFile.Kind == FileKind.Text && window.Editor.Text == "region,amount\nnorth,12\n", window.Editor.Text.Replace('\n', ' '));
                 int tabs = window.OpenFiles.Count;
-                await window.OpenFileAsync(picture);
+                string binary = Path.Combine(folder, "data.bin");
+                await File.WriteAllBytesAsync(binary, [1, 0, 2, 0]);
+                await window.OpenFileAsync(binary);
                 Check("files that are not text are refused", window.OpenFiles.Count == tabs && window.ActiveFile.Path == data);
+                await window.OpenFileAsync(picture);
+                Check("a broken picture says so", window.Previews is [{ Problem: not null }], window.Previews.FirstOrDefault()?.Problem ?? "no problem");
+                await CheckPreviewsAsync(window, folder, Check);
+                await window.ActivateAsync(window.OpenFiles.First(f => f.Path == data));
 
                 if (secondTab is not null)
                 {
@@ -1176,6 +1182,55 @@ internal static class SmokeTest
         }
 
         return true;
+    }
+
+    /// <summary>PDFs and pictures open as pages in tabs and follow the file; what a run saved is offered in the console.</summary>
+    private static async Task CheckPreviewsAsync(MainWindow window, string folder, Action<string, bool, string> check)
+    {
+        string pdf = Path.Combine(folder, "report.pdf");
+        await File.WriteAllBytesAsync(pdf, Previews.SamplePdf.Make("Page one", "Page two", "Page three", "Page four", "Page five", "Page six"));
+        await window.OpenFileAsync(pdf);
+        var preview = window.Previews.First(p => p.FilePath == pdf);
+        bool drawn = await WaitUntilAsync(() => preview.DrawnPages > 0);
+        check("PDF preview", drawn && preview.PageCount == 6 && preview.DrawnPages < 6, preview.Problem ?? $"{preview.PageCount} pages, {preview.DrawnPages} drawn, zoom {preview.Zoom:0.00}");
+        preview.GoTo(4);
+        bool moved = await WaitUntilAsync(() => preview.Page == 4);
+        preview.Zoom = 1.5;
+        bool zoomed = await WaitUntilAsync(() => preview.Page == 4 && preview.DrawnPages > 0);
+        if (Environment.GetEnvironmentVariable("SINEW_STUDIO_SCREENSHOT") is { Length: > 0 } shot)
+        {
+            await Task.Delay(400);
+            SaveScreenshot(window, Path.ChangeExtension(shot, null) + "-pdf.png");
+        }
+
+        check("PDF pages and zoom", moved && zoomed && Math.Abs(preview.Zoom - 1.5) < 0.01, $"page {preview.Page + 1}, zoom {preview.Zoom:0.00}");
+        await File.WriteAllBytesAsync(pdf, Previews.SamplePdf.Make("Page one again", "Page two again"));
+        bool followed = await WaitUntilAsync(() => preview.PageCount == 2 && preview.DrawnPages > 0);
+        check("a preview follows its file", followed && window.Previews.Count(p => p.FilePath == pdf) == 1, $"{preview.PageCount} pages after the change, read {preview.Loads} times");
+
+        // A chart saved by a run: offered in the console, shown as a drawing, and as text when asked.
+        string script = $"t = read csv \"{Path.Combine(folder, "points.csv").Replace('\\', '/')}\"\nchart(t, x: a, y: b) + line() | save \"{Path.Combine(folder, "saved.svg").Replace('\\', '/')}\"";
+        var run = await window.RunAsync(script);
+        string? saved = window.ConsolePane.Saved.FirstOrDefault();
+        if (saved is not null)
+        {
+            await window.OpenSavedAsync(saved);
+        }
+
+        var drawing = window.Previews.FirstOrDefault(p => p.FilePath == saved);
+        bool shown = drawing is not null && await WaitUntilAsync(() => drawing.DrawnPages == 1);
+        check("a saved chart opens from the console", shown, run.Error ?? drawing?.Problem ?? $"{window.ConsolePane.Saved.Count} saved");
+        if (saved is not null)
+        {
+            await window.OpenFileAsync(saved, asText: true);
+            check("an SVG opens as text when asked", window.Editor.Text.Contains("<svg", StringComparison.Ordinal), "");
+        }
+
+        check("third-party licences open", window.ShowLicences().Text.Contains("PDFium Authors", StringComparison.Ordinal), "");
+
+        // Colours a run prints are drawn, and are not in the text.
+        window.ConsolePane.WriteOutput("\u001b[1;48;2;200;230;200mcoloured\u001b[0m cell\n");
+        check("console colours", window.ConsolePane.Transcript.EndsWith("coloured cell\n", StringComparison.Ordinal), "");
     }
 
     /// <summary>A tiny HTTP server on this computer that serves fixed files, for checks that must not reach the internet.</summary>

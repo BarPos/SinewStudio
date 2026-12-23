@@ -38,6 +38,17 @@ internal sealed class NotebookView : DockPanel
         toolbar.Children.Add(Button("+ Code", "Add a code cell at the end", (_, _) => AddCell(new NotebookCellText(true, ""), focus: true)));
         toolbar.Children.Add(Button("+ Text", "Add a text cell at the end", (_, _) => AddCell(new NotebookCellText(false, ""), focus: true)));
         toolbar.Children.Add(Button("Render", "Run the notebook from the top in a fresh session and save it as an HTML page next to it", (_, _) => RenderRequested?.Invoke()));
+        var formats = new MenuFlyout();
+        var renderTo = Button("Render to…", "Save the notebook as a PDF, a Word file or Markdown", (_, _) => { });
+        renderTo.Click += (_, _) =>
+        {
+            Ui.Fill(formats,
+                Ui.Item("PDF (.pdf)", () => RenderToRequested?.Invoke(".pdf")),
+                Ui.Item("Word (.docx)", () => RenderToRequested?.Invoke(".docx")),
+                Ui.Item("Markdown (.md)", () => RenderToRequested?.Invoke(".md")));
+            formats.ShowAt(renderTo);
+        };
+        toolbar.Children.Add(renderTo);
         toolbar.Children.Add(_title);
         SetDock(toolbar, Avalonia.Controls.Dock.Top);
         Children.Add(toolbar);
@@ -52,6 +63,9 @@ internal sealed class NotebookView : DockPanel
     public event Action? RunAllRequested;
 
     public event Action? RenderRequested;
+
+    /// <summary>Raised with the extension of another format to save the notebook in, such as .pdf.</summary>
+    public event Action<string>? RenderToRequested;
 
     /// <summary>Raised when the user changes anything, for the unsaved-changes mark.</summary>
     public event Action? Changed;
@@ -498,10 +512,10 @@ internal sealed class CellView : Border, IDisposable
         Outcome = outcome;
         _counter.Text = $"[{count}]";
         _output.Children.Clear();
-        if (outcome.Output.Length > 0)
+        if (outcome.StyledOutput.Length > 0)
         {
             // Charts that show drew sit where their line is in the printed text.
-            string[] parts = outcome.Output.TrimEnd('\n').Split(SessionHost.ChartLine);
+            string[] parts = outcome.StyledOutput.TrimEnd('\n').Split(SessionHost.ChartLine);
             for (int i = 0; i < parts.Length; i++)
             {
                 string part = parts[i].Trim('\n');
@@ -525,11 +539,11 @@ internal sealed class CellView : Border, IDisposable
         {
             _output.Children.Add(Picture(png));
         }
-        else if (outcome.Html is not null)
+        else if (outcome.Html is not null && !outcome.IsPluginValue)
         {
             _output.Children.Add(OutputText("(report shown in Reports)", "muted"));
         }
-        else if (outcome.Display is { } display)
+        else if (outcome.StyledDisplay is { } display)
         {
             _output.Children.Add(OutputText(display.TrimEnd('\n'), null));
         }
@@ -545,7 +559,6 @@ internal sealed class CellView : Border, IDisposable
     {
         var block = new SelectableTextBlock
         {
-            Text = text,
             FontFamily = NotebookView.Mono,
             FontSize = 12.5,
             TextWrapping = TextWrapping.NoWrap,
@@ -554,6 +567,8 @@ internal sealed class CellView : Border, IDisposable
         {
             block.Classes.Add(style);
         }
+
+        StyledRuns.Append(block, StyledText.Parse(text));
 
         return block;
     }

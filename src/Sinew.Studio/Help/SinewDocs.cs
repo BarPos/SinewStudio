@@ -26,10 +26,16 @@ internal sealed class SinewDocs
     /// <summary>The pages, in the order sinew lists them.</summary>
     public IReadOnlyList<DocPage> Pages { get; }
 
+    /// <summary>The pages of the packages the open project has installed.</summary>
+    public IReadOnlyList<DocPage> PackagePages { get; set; } = [];
+
+    /// <summary>Every page: the reference, then the packages.</summary>
+    public IEnumerable<DocPage> AllPages => Pages.Concat(PackagePages);
+
     /// <summary>The sinew version the pages came from.</summary>
     public string Version { get; }
 
-    public DocPage? Find(string name) => Pages.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+    public DocPage? Find(string name) => AllPages.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Reads every page from sinew; throws when sinew cannot be found or does not answer.</summary>
     public static async Task<SinewDocs> LoadAsync(CancellationToken cancel)
@@ -149,7 +155,7 @@ internal sealed class SinewDocs
         }
 
         var hits = new List<DocHit>();
-        foreach (var page in Pages)
+        foreach (var page in AllPages)
         {
             DocHeading? under = null;
             foreach (var block in page.Blocks)

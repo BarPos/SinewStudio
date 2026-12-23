@@ -103,6 +103,7 @@ internal sealed partial class LiveHost : IDisposable
             ProjectPath = projectPath ?? folder,
             TerminalWidth = 100,
             TerminalGraphics = "kitty",
+            TerminalColor = true,
             Output = TextWriter.Null,
             Notes = notes,
         });

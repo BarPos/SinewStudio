@@ -23,6 +23,9 @@ internal enum FileAction
     NewProject,
     AddToSolution,
     RemoveFromSolution,
+    OpenAsText,
+    OpenElsewhere,
+    ShowInReports,
 }
 
 /// <summary>
@@ -138,6 +141,9 @@ internal sealed class ProjectView : DockPanel
         bool data = extension is ".csv" or ".tsv" or ".xlsx" or ".parquet" or ".arrow" or ".json" or ".ndjson";
         return [
             Do("Open", FileAction.Open),
+            extension == ".svg" ? Do("Open as text", FileAction.OpenAsText) : null,
+            extension is ".html" or ".htm" ? Do("Show in Reports", FileAction.ShowInReports) : null,
+            sinew ? null : Do("Open in its app", FileAction.OpenElsewhere),
             sinew ? Do("Run", FileAction.Run) : null,
             data ? Do("Import into the session", FileAction.Import) : null,
             null,

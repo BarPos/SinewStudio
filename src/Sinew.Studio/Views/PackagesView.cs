@@ -139,6 +139,12 @@ internal sealed class PackagesView : DockPanel
     /// <summary>Puts a line of code into the file in front; the window sets it.</summary>
     public Action<string>? InsertCode { get; set; }
 
+    /// <summary>Raised after a package was added, removed, upgraded or installed.</summary>
+    public event Action? Changed;
+
+    /// <summary>Raised when the list of dependencies was read.</summary>
+    public event Action<IReadOnlyList<PackageEntry>>? Listed;
+
     /// <summary>The dependencies listed.</summary>
     public IReadOnlyList<PackageEntry> Packages { get; private set; } = [];
 
@@ -168,6 +174,7 @@ internal sealed class PackagesView : DockPanel
         _folder = folder is not null && File.Exists(Path.Combine(folder, "sinew.toml")) ? folder : null;
         Packages = [];
         Found = [];
+        Listed?.Invoke([]);
         _summary.Text = "";
         Fill();
         _ = RefreshAsync();
@@ -193,6 +200,7 @@ internal sealed class PackagesView : DockPanel
             }
 
             Packages = offline;
+            Listed?.Invoke(offline);
             Fill();
             _summary.Text = offline.Count == 0 ? "No packages yet. Search the registry above, or type owner/repo and press Add." : $"{Count(offline.Count, "package")}, looking up new versions…";
             if (offline.Count == 0)
@@ -300,6 +308,11 @@ internal sealed class PackagesView : DockPanel
 
             await AfterChangeAsync();
             _summary.Text = outcome.Output.Length > 0 ? outcome.Output : outcome.Success ? "Done." : "sinew could not do it.";
+            if (outcome.Success)
+            {
+                Changed?.Invoke();
+            }
+
             return outcome.Success;
         }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception)

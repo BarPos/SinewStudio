@@ -13,6 +13,7 @@ using Dock.Model.Core;
 using Sinew.Studio.Completion;
 using Sinew.Studio.Editor;
 using Sinew.Studio.Notebooks;
+using Sinew.Studio.Previews;
 using Sinew.Studio.Session;
 using Sinew.Studio.Views;
 using TextMateSharp.Grammars;
@@ -149,6 +150,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _notebook.RunRequested += RunCellAsync;
         _notebook.RunAllRequested += async () => await RunAllCellsAsync();
         _notebook.RenderRequested += async () => await RenderNotebookAsync();
+        _notebook.RenderToRequested += async extension => await RenderNotebookAsync(extension);
         _language = new LanguageFeatures(_editor, first.Kind == FileKind.Sinew ? DocumentUri(file) : null);
         _language.DiagnosticsChanged += () => SetStatus(_status);
         _language.NotebookDiagnostics += _notebook.ShowProblems;
@@ -172,6 +174,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
         _console = new ConsoleView();
         _console.Submitted += async (_, code) => await RunAsync(code);
+        _console.SavedFileOpened += async path => await OpenSavedAsync(path);
         _session.OutputWritten += _console.WriteOutput;
         _plots = new PlotsView();
         _help = new HelpView();
@@ -187,6 +190,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         _environment.ViewRequested += async name => await ViewTableAsync(name);
         _environment.ExplainRequested += async name => await RunAsync($"explain {name}");
         _environment.ShowRequested += async name => await RunAsync($"show {name}");
+        _environment.PageRequested += async name => await RunAsync(name);
         _environment.TextRequested += async name => await ViewValueAsync(name);
         _environment.RemoveRequested += async names => await RemoveValuesAsync(names);
         _environment.ClearRequested += async () => await ClearEnvironmentAsync(confirm: true);
@@ -246,6 +250,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             AllowPlugin = AllowPluginAsync,
             InsertCode = InsertLine,
         };
+        _packages.Changed += async () => await OnPackagesChangedAsync();
+        _packages.Listed += ShowPackagePages;
         // Commits made elsewhere (a terminal, another app) show when the window comes back to the front.
         Activated += (_, _) => _ = _git.RefreshAsync();
         _databases = new DatabasesView
@@ -336,6 +342,7 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
         };
         factory.DockableClosed += (_, e) =>
         {
+            ForgetPreview(e.Dockable);
             if (FileOf(e.Dockable) is { } closed)
             {
                 Dispatcher.UIThread.Post(async () => await ForgetFileAsync(closed));
@@ -541,15 +548,31 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     /// <summary>
     /// Shows <paramref name="path"/> in a tab of its own: the tab it already has when it is open, else a new one next
-    /// to the others (replacing an empty untitled file). Files that are not text are not opened.
+    /// to the others (replacing an empty untitled file). PDFs and pictures show as pages (an SVG drawing as text when
+    /// <paramref name="asText"/> is set); a Word or Excel file opens in its own program.
     /// </summary>
-    internal async Task OpenFileAsync(string path)
+    internal async Task OpenFileAsync(string path, bool asText = false)
     {
         string full = Path.GetFullPath(path);
         if (_openFiles.FirstOrDefault(f => SamePath(full, f.Path)) is { } already)
         {
             await ActivateAsync(already);
             return;
+        }
+
+        if (!asText && File.Exists(full))
+        {
+            if (PreviewFile.CanPreview(full))
+            {
+                OpenPreview(full);
+                return;
+            }
+
+            if (PreviewFile.OpensElsewhere(full) && !App.Options.SmokeTest)
+            {
+                OpenElsewhere(full);
+                return;
+            }
         }
 
         if (!OpenFile.LooksLikeText(full))
@@ -1042,6 +1065,8 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             }),
             Command("Git", "Stage every change", null, async () => await _git.StageAllAsync()),
             Command("Run", "Run the file with a snapshot of its inputs", null, async () => await _snapshots.TakeAsync()),
+            Command("Notebook", "Render to PDF", null, async () => await RenderNotebookAsync(".pdf")),
+            Command("Notebook", "Render to Word", null, async () => await RenderNotebookAsync(".docx")),
             Command("Run", "Run all tests", null, async () => await _tests.RunAsync()),
             Command("Run", "Run the project", null, async () => await _tasks.RunAsync(["run"], "Run the project")),
             Command("View", "Show the console", null, Sync(() => ShowTool("Console"))),
@@ -1050,12 +1075,14 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             Command("View", "Focus the console", null, Sync(_console.FocusInput)),
             Command("View", "Focus the editor", null, Sync(FocusEditor)),
             Command("Console", "Clear the console", null, Sync(_console.Clear)),
+            Command("Console", "Start a new session", null, async () => await NewSessionAsync()),
             Command("Edit", "Comment or uncomment lines", null, Sync(ToggleComment)),
             Command("Edit", "Insert a pipe ( | )", null, Sync(InsertPipe)),
             Command("Preferences", "Keyboard shortcuts", null, Sync(() => OpenSettings(SettingsWindow.Keyboard))),
             Command("Preferences", "Settings", new(Key.OemComma, Command: true), Sync(() => OpenSettings(SettingsWindow.General))),
             Command("Help", "Check for updates…", null, async () => await CheckForUpdatesAsync(automatic: false)),
             Command("Help", "Show the Sinew reference", null, ShowHelpAsync),
+            Command("Help", "Third-party licences", null, () => { ShowLicences(); return Task.CompletedTask; }),
             Command("Help", "Look up the word at the cursor", new(Key.F1), LookUpAsync),
             Command("Preferences", "AI agent settings", null, Sync(() => OpenSettings(SettingsWindow.Agent))),
             Command("Preferences", "AI completion settings", null, Sync(() => OpenSettings(SettingsWindow.Completion))),
@@ -1702,6 +1729,12 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             return null;
         }
 
+        return ShowText(name, _environment.Bindings.FirstOrDefault(b => b.Name == name)?.Type ?? "value", text);
+    }
+
+    /// <summary>Shows text to read in a tab of its own, or in the tab that has this name already.</summary>
+    private ValueView ShowText(string name, string type, string text)
+    {
         if (!_valueViews.TryGetValue(name, out var open) || !(_documents.VisibleDockables?.Contains(open.Document) ?? false))
         {
             var view = new ValueView();
@@ -1711,7 +1744,6 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             _factory.AddDockable(_documents, document);
         }
 
-        string type = _environment.Bindings.FirstOrDefault(b => b.Name == name)?.Type ?? "value";
         open.View.Show(name, type, text);
         _factory.SetActiveDockable(open.Document);
         _factory.SetFocusedDockable(_documents, open.Document);
@@ -2324,10 +2356,17 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
 
     /// <summary>
     /// Saves the notebook as an HTML page next to it (notebook.html), run from the top in a fresh engine, and
-    /// shows the page in the Reports pane.
+    /// shows the page in the Reports pane. Another <paramref name="extension"/>, such as .pdf or .docx, is written by a
+    /// plugin of the project (documents) and opens where it is best seen.
     /// </summary>
-    internal async Task<string?> RenderNotebookAsync()
+    internal async Task<string?> RenderNotebookAsync(string extension = ".html")
     {
+        if (!IsNotebookOpen)
+        {
+            SetStatus("Open a notebook (.snwnb) to render it");
+            return null;
+        }
+
         if (_file is null)
         {
             await SaveAsync(saveAs: true);
@@ -2337,17 +2376,19 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             }
         }
 
-        string target = Path.ChangeExtension(_file, ".html");
+        string target = Path.ChangeExtension(_file, extension);
+        DateTime? before = File.Exists(target) ? File.GetLastWriteTimeUtc(target) : null;
         SetStatus("Rendering the notebook…");
         var errors = await SessionHost.RenderNotebookAsync(_notebook.Text, _file, target);
-        if (!File.Exists(target))
+        if (!File.Exists(target) || File.GetLastWriteTimeUtc(target) == before)
         {
-            SetStatus("Could not render the notebook: " + (errors.FirstOrDefault()?.Message ?? "no page was saved"));
+            // The last error says why nothing was saved; those before it are of cells.
+            string why = errors.Count == 0 ? "nothing was saved" : errors[^1].Message + (errors[^1].Hint is { } hint ? $"; {hint}" : "");
+            SetStatus("Could not render the notebook: " + why);
             return null;
         }
 
-        ShowReportsPane();
-        _reports.Show(await File.ReadAllTextAsync(target));
+        await OpenSavedAsync(target);
         SetStatus(errors.Count == 0 ? $"Saved {target}" : $"Saved {target}; {Plural(errors.Count, "cell")} failed");
         return target;
     }

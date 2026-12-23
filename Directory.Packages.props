@@ -16,6 +16,12 @@
     <PackageVersion Include="Dock.Model.Avalonia" Version="12.2.0" />
     <PackageVersion Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
 
+    <!-- Previews: PDFium (Apache-2.0, a native library per platform) draws PDF pages, Svg.Skia (MIT) draws SVG files. -->
+    <PackageVersion Include="bblanchon.PDFium.Linux" Version="162.0.8230" />
+    <PackageVersion Include="bblanchon.PDFium.macOS" Version="162.0.8230" />
+    <PackageVersion Include="bblanchon.PDFium.Win32" Version="162.0.8230" />
+    <PackageVersion Include="Svg.Skia" Version="5.1.1" />
+
     <!-- The Sinew engine, the same version as the sinew binary that Studio bundles (SinewRelease in Directory.Build.props). -->
     <PackageVersion Include="BarPos.Sinew.Runtime" Version="$(SinewRuntimeVersion)" />
 
