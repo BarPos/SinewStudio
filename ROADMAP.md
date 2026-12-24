@@ -32,6 +32,18 @@ Sinew Studio is built in phases. Each phase ends at a gate, a check that must pa
 - [x] Packages: the Packages pane lists the project's packages with the version sinew.lock pins and the newest its range allows (`sinew packages`), searches the registry (`sinew search`), adds by name or owner/repo for GitHub, removes, upgrades and installs, and asks before a plugin is installed
 - [ ] Gate: v1.1 on the GitHub release
 
+## Plugins checklist
+
+What Studio does with the charts, tables and documents plugins (Sinew 2026.12.22.19 on).
+
+- [x] Previews for PDFs and pictures in tabs that follow the file
+- [x] Styled tables with their colours in the console and in notebooks
+- [x] The files a run saved, one click from the console
+- [x] Notebooks rendered to PDF and Word through the documents plugin
+- [x] A new package is usable after a new session that Studio offers, and its README is in Help
+- [ ] `show` of a styled table puts its page in Reports (needs BarPos/Sinew#53 in a release)
+- [ ] Completion and hover for the functions of a package (needs BarPos/Sinew#53 in a release)
+
 ## M4 checklist
 
 - [x] Files pane and Open folder; Settings window

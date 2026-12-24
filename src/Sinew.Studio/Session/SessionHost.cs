@@ -7,7 +7,7 @@ namespace Sinew.Studio.Session;
 /// Runs go one at a time on a worker thread, so the window never waits for the engine. What a run
 /// prints is passed on through <see cref="OutputWritten"/> while it runs, and a run can be cancelled.
 /// </summary>
-internal sealed class SessionHost : IDisposable
+internal sealed partial class SessionHost : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly StreamingWriter _output;
@@ -35,6 +35,8 @@ internal sealed class SessionHost : IDisposable
         TerminalWidth = 100,
         // show draws charts as PNGs in the kitty protocol; the writer takes them out of the text for Plots.
         TerminalGraphics = "kitty",
+        // Styled tables come with colour codes, which the console and notebooks draw (StyledText).
+        TerminalColor = true,
         Output = _output,
         UserInput = _userInput,
     });
@@ -246,6 +248,13 @@ internal sealed class SessionHost : IDisposable
 
     private RunOutcome RunNow(string code, string sourceName, CancellationToken cancellationToken)
     {
+        RunOutcome Outcome(string output, string? display, string? error) => new(code, StyledText.Plain(output), display is null ? null : StyledText.Plain(display), error, null, null, null, null)
+        {
+            StyledOutput = output,
+            StyledDisplay = display,
+            Saved = SavedFiles.In(output, _engine.BaseDirectory),
+        };
+
         _output.Start();
         SinewResult result;
         try
@@ -256,27 +265,41 @@ internal sealed class SessionHost : IDisposable
         catch (OperationCanceledException)
         {
             var (stopped, stoppedPictures) = _output.Stop();
-            return new RunOutcome(code, stopped, null, CancelledMessage, null, null, null, null) { Cancelled = true, Pictures = stoppedPictures };
+            return Outcome(stopped, null, CancelledMessage) with { Cancelled = true, Pictures = stoppedPictures };
         }
 
         var (printed, pictures) = _output.Stop();
         if (!result.Success)
         {
-            return new RunOutcome(code, printed, null, result.Error!.Formatted, null, null, null, null) { Pictures = pictures };
+            return Outcome(printed, null, result.Error!.Formatted) with { Pictures = pictures };
         }
 
         if (result.AsTable() is { } table)
         {
-            return new RunOutcome(code, printed, result.Display, null, null, null, table.Length, table.ColumnCount) { Pictures = pictures };
+            return Outcome(printed, result.Display, null) with { Rows = table.Length, Columns = table.ColumnCount, Pictures = pictures };
         }
 
         // Charts have a PNG and an HTML form, reports only HTML; Render says a value has no such form by throwing.
         byte[]? png = result.Display is null ? null : TryRender(result, OutputFormat.Png);
         string? html = result.Display is null ? null : TryRender(result, OutputFormat.Html) is { } bytes ? System.Text.Encoding.UTF8.GetString(bytes) : null;
-        // A chart's Display is its kitty picture, which only Plots can show.
-        string? display = png is null ? result.Display : ChartLine;
-        return new RunOutcome(code, printed, display, null, png, html, null, null) { Pictures = pictures };
+        bool plugin = false;
+        if (html is not null && png is null)
+        {
+            // The .NET value of a plugin's value is its description, such as "<styled table from tables>".
+            plugin = result.Value is string described && PluginValue().IsMatch(described);
+            // A picture a plugin drew as SVG: Plots shows it as the PNGs Sinew draws.
+            png = result.Value is string picture && picture.StartsWith("<picture ", StringComparison.Ordinal) && TryRender(result, OutputFormat.Svg) is { } svg
+                ? Previews.SvgFile.ToPng(svg)
+                : null;
+        }
+
+        // A chart's Display is its kitty picture, which only Plots can show; a report's holds one for each chart in it.
+        string? display = png is not null ? ChartLine : result.Display is { } text ? KittyPictures.Extract(text, null) : null;
+        return Outcome(printed, display, null) with { Png = png, Html = html, Pictures = pictures, IsPluginValue = plugin };
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^<[^<>]+ from [^<>\s]+>$")]
+    private static partial System.Text.RegularExpressions.Regex PluginValue();
 
     private byte[]? TryRender(SinewResult result, OutputFormat format)
     {

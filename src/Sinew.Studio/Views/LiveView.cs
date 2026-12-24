@@ -258,7 +258,9 @@ internal sealed class LiveView : DockPanel
             string part = i == 0 ? parts[i].TrimEnd('\n') : parts[i].Trim('\n');
             if (part.Length > 0)
             {
-                _blocks.Children.Add(new SelectableTextBlock { Text = part, FontFamily = Mono, FontSize = 12, TextWrapping = TextWrapping.NoWrap });
+                var text = new SelectableTextBlock { FontFamily = Mono, FontSize = 12, TextWrapping = TextWrapping.NoWrap };
+                StyledRuns.Append(text, StyledText.Parse(part));
+                _blocks.Children.Add(text);
             }
 
             if (i < parts.Length - 1 && i < block.Pictures.Count && Picture(block.Pictures[i]) is { } image)

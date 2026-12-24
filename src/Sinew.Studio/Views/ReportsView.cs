@@ -21,6 +21,7 @@ internal sealed class ReportsView : Border
     private bool _useDialog;
     private bool _started;
     private string? _pending;
+    private Uri? _pendingFile;
     private string? _last;
 
     public ReportsView()
@@ -104,6 +105,12 @@ internal sealed class ReportsView : Border
                     _webView.NavigateToString(_pending, null!);
                     _pending = null;
                 }
+                else if (_pendingFile is not null)
+                {
+                    _webView.Navigate(_pendingFile);
+                }
+
+                _pendingFile = null;
             };
             WebViewStatus = "waiting for the platform";
             Child = null;
@@ -139,6 +146,33 @@ internal sealed class ReportsView : Border
         else
         {
             _pending = html;
+        }
+    }
+
+    /// <summary>Shows an HTML file. The web view reads a large one itself: WebView2 takes no more than 2 MB as text.</summary>
+    public void ShowFile(string path)
+    {
+        if (new FileInfo(path).Length < 1_000_000 || !OperatingSystem.IsWindows())
+        {
+            Show(File.ReadAllText(path));
+            return;
+        }
+
+        EnsureWebView();
+        if (_webView is null)
+        {
+            return;
+        }
+
+        _hintPanel.IsVisible = false;
+        if (WebViewCreated)
+        {
+            _webView.Navigate(new Uri(path));
+        }
+        else
+        {
+            _pending = null;
+            _pendingFile = new Uri(path);
         }
     }
 

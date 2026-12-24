@@ -14,7 +14,7 @@ namespace Sinew.Studio.Views;
 /// opens a value: a table in the data viewer, a chart in Plots, anything else as text. Values can be
 /// removed one by one (Delete), all at once (Clear), filtered by name, and a data file can be imported.
 /// </summary>
-internal sealed class EnvironmentView : DockPanel
+internal sealed partial class EnvironmentView : DockPanel
 {
     private static readonly FontFamily Mono = new("Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace");
 
@@ -95,6 +95,12 @@ internal sealed class EnvironmentView : DockPanel
     /// <summary>Raised with a chart's or picture's name when the user asks to see it in Plots.</summary>
     public event Action<string>? ShowRequested;
 
+    /// <summary>Raised with the name of a report or a plugin's value, such as a styled table, that shows as a page in Reports.</summary>
+    public event Action<string>? PageRequested;
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^<[^<>]+ from [^<>\s]+>$")]
+    private static partial System.Text.RegularExpressions.Regex PluginValue();
+
     /// <summary>Raised with a name when the user asks to see its whole value as text.</summary>
     public event Action<string>? TextRequested;
 
@@ -164,8 +170,14 @@ internal sealed class EnvironmentView : DockPanel
             case "table":
                 ViewRequested?.Invoke(binding.Name);
                 break;
-            case "chart" or "picture":
+            case "chart":
                 ShowRequested?.Invoke(binding.Name);
+                break;
+            case "report" or "picture":
+                PageRequested?.Invoke(binding.Name);
+                break;
+            case not ("text" or "list" or "record") when PluginValue().IsMatch(binding.Preview):
+                PageRequested?.Invoke(binding.Name);
                 break;
             default:
                 TextRequested?.Invoke(binding.Name);

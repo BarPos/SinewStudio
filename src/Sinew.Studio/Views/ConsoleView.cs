@@ -23,6 +23,10 @@ internal sealed class ConsoleView : DockPanel
     private readonly List<string> _history = App.Options.SmokeTest ? [] : StudioSettings.LoadList("consoleHistory");
     private int _historyIndex = -1;
     private readonly System.Text.StringBuilder _pending = new();
+    private readonly System.Text.StringBuilder _plain = new();
+    private readonly WrapPanel _savedFiles = new() { Orientation = Orientation.Horizontal, ItemSpacing = 4 };
+    private readonly Border _savedBar;
+    private StyledText _styles = new();
     private readonly DispatcherTimer _flushTimer;
 
     /// <summary>The size of the console's text, which follows the editor's zoom.</summary>
@@ -52,6 +56,18 @@ internal sealed class ConsoleView : DockPanel
         _input.KeyDown += OnInputKeyDown;
         SetDock(_input, Avalonia.Controls.Dock.Bottom);
         Children.Add(_input);
+
+        var close = Ui.Flat("✕", "Hide this line");
+        close.Click += (_, _) => ShowSaved([]);
+        SetDock(close, Avalonia.Controls.Dock.Right);
+        _savedBar = new Border
+        {
+            IsVisible = false,
+            Padding = new Avalonia.Thickness(12, 2, 8, 0),
+            Child = new DockPanel { Children = { close, _savedFiles } },
+        };
+        SetDock(_savedBar, Avalonia.Controls.Dock.Bottom);
+        Children.Add(_savedBar);
 
         _transcript = new SelectableTextBlock
         {
@@ -88,17 +104,73 @@ internal sealed class ConsoleView : DockPanel
     public void Clear()
     {
         FlushPending();
-        _transcript.Text = "";
+        _transcript.Inlines?.Clear();
+        _plain.Clear();
+        _styles = new StyledText();
+        ShowSaved([]);
+    }
+
+    /// <summary>Raised with the full path of a saved file the person wants to see.</summary>
+    public event Action<string>? SavedFileOpened;
+
+    /// <summary>The files the last run saved, each offered as a button over the input line.</summary>
+    public IReadOnlyList<string> Saved { get; private set; } = [];
+
+    private void ShowSaved(IReadOnlyList<string> files)
+    {
+        const int Shown = 6;
+        Saved = files;
+        _savedBar.IsVisible = files.Count > 0;
+        _savedFiles.Children.Clear();
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        _savedFiles.Children.Add(new TextBlock { Text = "Saved", Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        foreach (string file in files.TakeLast(Shown))
+        {
+            var open = Ui.Small(Path.GetFileName(file), $"Open {file}");
+            open.Click += (_, _) => SavedFileOpened?.Invoke(file);
+            _savedFiles.Children.Add(open);
+        }
+
+        if (files.Count > Shown)
+        {
+            _savedFiles.Children.Add(new TextBlock { Text = $"and {files.Count - Shown} more", Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        }
+    }
+
+    // Everything the transcript shows goes through here: its text is kept apart, without colours.
+    private void Write(string text)
+    {
+        var pieces = _styles.Read(text);
+        foreach (var piece in pieces)
+        {
+            _plain.Append(piece.Text);
+        }
+
+        StyledRuns.Append(_transcript, pieces);
+    }
+
+    private void StartLine()
+    {
+        // A look a cut-off run left on ends with it.
+        _styles = new StyledText();
+        if (_plain.Length > 0 && _plain[^1] != '\n')
+        {
+            Write("\n");
+        }
     }
 
     /// <summary>Everything the console shows, as text.</summary>
-    public string Transcript => _transcript.Text ?? "";
+    public string Transcript => _plain.ToString();
 
     /// <summary>Adds a finished run to the transcript: the code, what it printed, and its value or error.</summary>
     public void Append(RunOutcome outcome)
     {
         BeginRun(outcome.Code);
-        WriteOutput(outcome.Output);
+        WriteOutput(outcome.StyledOutput);
         EndRun(outcome, outputShown: true);
     }
 
@@ -106,13 +178,13 @@ internal sealed class ConsoleView : DockPanel
     public void BeginRun(string code)
     {
         FlushPending();
-        var text = new System.Text.StringBuilder(_transcript.Text);
+        ShowSaved([]);
+        StartLine();
         foreach (string line in code.TrimEnd().Split('\n'))
         {
-            text.Append(text.Length == 0 || text[^1] == '\n' ? "" : "\n").Append("> ").Append(line.TrimEnd('\r')).Append('\n');
+            Write("> " + line.TrimEnd('\r') + "\n");
         }
 
-        _transcript.Text = text.ToString();
         _scroller.ScrollToEnd();
     }
 
@@ -144,34 +216,29 @@ internal sealed class ConsoleView : DockPanel
     {
         if (!outputShown)
         {
-            WriteOutput(outcome.Output);
+            WriteOutput(outcome.StyledOutput);
         }
 
         FlushPending();
-        var text = new System.Text.StringBuilder(_transcript.Text);
-        if (text.Length > 0 && text[^1] != '\n')
-        {
-            text.Append('\n');
-        }
-
+        StartLine();
         if (outcome.Error is not null)
         {
-            text.Append(outcome.Error.TrimEnd()).Append('\n');
+            Write(outcome.Error.TrimEnd() + "\n");
         }
         else if (outcome.Png is not null)
         {
-            text.Append("(chart shown in Plots)\n");
+            Write(SessionHost.ChartLine + "\n");
         }
-        else if (outcome.Html is not null)
+        else if (outcome.Html is not null && !outcome.IsPluginValue)
         {
-            text.Append("(report shown in Reports)\n");
+            Write("(report shown in Reports)\n");
         }
-        else if (outcome.Display is not null)
+        else if (outcome.StyledDisplay is { } display)
         {
-            text.Append(outcome.Display.TrimEnd()).Append('\n');
+            Write(display.TrimEnd() + "\n");
         }
 
-        _transcript.Text = text.ToString();
+        ShowSaved(outcome.Saved);
         _scroller.ScrollToEnd();
     }
 
@@ -187,7 +254,7 @@ internal sealed class ConsoleView : DockPanel
 
         if (text.Length > 0)
         {
-            _transcript.Text += text;
+            Write(text);
             _scroller.ScrollToEnd();
         }
     }

@@ -125,20 +125,42 @@ internal sealed class HelpView : DockPanel
             return null;
         }
 
-        _filling = true;
-        _pages.Items.Clear();
-        foreach (var page in Docs.Pages)
-        {
-            _pages.Items.Add(new ComboBoxItem { Content = page.Title, Tag = page.Name });
-        }
-
-        _filling = false;
+        Docs.PackagePages = _packagePages;
+        FillPages(Docs);
         if (Page is null)
         {
             Navigate(Docs.Find("language")?.Name ?? Docs.Pages.FirstOrDefault()?.Name ?? "", null, remember: false);
         }
 
         return Docs;
+    }
+
+    private IReadOnlyList<DocPage> _packagePages = [];
+
+    /// <summary>Lists the pages of the project's packages after the reference, and searches them too.</summary>
+    public void SetPackagePages(IReadOnlyList<DocPage> pages)
+    {
+        _packagePages = pages;
+        if (Docs is not { } docs)
+        {
+            return;
+        }
+
+        docs.PackagePages = pages;
+        FillPages(docs);
+    }
+
+    private void FillPages(SinewDocs docs)
+    {
+        _filling = true;
+        _pages.Items.Clear();
+        foreach (var page in docs.AllPages)
+        {
+            _pages.Items.Add(new ComboBoxItem { Content = page.Title, Tag = page.Name });
+        }
+
+        _pages.SelectedItem = _pages.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string?)i.Tag == Page?.Name);
+        _filling = false;
     }
 
     /// <summary>Shows <paramref name="page"/>, scrolled to the heading <paramref name="anchor"/> when given.</summary>
@@ -266,7 +288,8 @@ internal sealed class HelpView : DockPanel
         _pendingAnchor = null;
     }
 
-    private void Render(DocPage page) => Render(page.Blocks, $"From sinew {Docs?.Version}");
+    private void Render(DocPage page)
+        => Render(page.Blocks, page.Name.StartsWith(PackagePages.Prefix, StringComparison.Ordinal) ? "From the package's README" : $"From sinew {Docs?.Version}");
 
     private void Render(IReadOnlyList<DocBlock> blocks, string? footer)
     {

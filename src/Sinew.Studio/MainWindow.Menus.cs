@@ -88,6 +88,15 @@ public sealed partial class MainWindow
                 case FileAction.Open:
                     await OpenFromFilesAsync(path);
                     break;
+                case FileAction.OpenAsText:
+                    await OpenFileAsync(path, asText: true);
+                    break;
+                case FileAction.OpenElsewhere:
+                    OpenElsewhere(path);
+                    break;
+                case FileAction.ShowInReports:
+                    ShowPage(path);
+                    break;
                 case FileAction.Run:
                     await OpenFromFilesAsync(path);
                     if (SamePath(path, _active.Path))
@@ -236,6 +245,7 @@ public sealed partial class MainWindow
             _factory.CloseDockable(open.Tab);
         }
 
+        ClosePreviews(path);
         if (folder)
         {
             Directory.Delete(path, recursive: true);
