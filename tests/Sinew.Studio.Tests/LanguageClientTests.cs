@@ -44,6 +44,32 @@ public sealed class LanguageClientTests
         Assert.NotEmpty(edits);
     }
 
+    [Fact]
+    public async Task Completes_the_names_of_a_projects_package()
+    {
+        string folder = Directory.CreateTempSubdirectory("sinew-studio-tests-").FullName;
+        try
+        {
+            var ct = TestContext.Current.CancellationToken;
+            Directory.CreateDirectory(Path.Combine(folder, "rates", "src"));
+            await File.WriteAllTextAsync(Path.Combine(folder, "rates", "sinew.toml"), "[package]\nname = \"rates\"\nversion = \"0.1.0\"\n", ct);
+            await File.WriteAllTextAsync(Path.Combine(folder, "rates", "src", "lib.snw"), "fn gross(x) = x * 2\n", ct);
+            await File.WriteAllTextAsync(Path.Combine(folder, "sinew.toml"), "[project]\nname = \"p\"\n\n[dependencies]\nrates = { path = \"rates\" }\n", ct);
+            await using var client = await StartAsync();
+            string uri = new Uri(Path.Combine(folder, "a.snw")).AbsoluteUri;
+
+            const string text = "use rates\nrates.";
+            await client.OpenAsync(uri, text);
+            var items = await client.CompleteAsync(uri, TextPositions.PositionOf(text, text.Length), ct);
+
+            Assert.Contains(items, i => i.Label == "gross");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     private static async Task<LanguageClient> StartAsync()
     {
         string? sinew = SinewLocator.Find();

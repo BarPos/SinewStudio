@@ -36,6 +36,9 @@ internal sealed record RunOutcome(
     /// </summary>
     public bool IsPluginValue { get; init; }
 
+    /// <summary>The page of the last report or plugin value, such as a styled table, that show drew during the run; null when there was none.</summary>
+    public string? ShownPage { get; init; }
+
     /// <summary>The files the run saved, as full paths.</summary>
     public IReadOnlyList<string> Saved { get; init; } = [];
 
