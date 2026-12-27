@@ -38,8 +38,35 @@ internal sealed partial class SessionHost : IDisposable
         // Styled tables come with colour codes, which the console and notebooks draw (StyledText).
         TerminalColor = true,
         Output = _output,
+        Shown = OnShown,
         UserInput = _userInput,
     });
+
+    /// <summary>What the engine drew in the current run, in order: each show, and at the end the run's own value.</summary>
+    private readonly List<SinewShown> _shown = [];
+
+    /// <summary>The kinds of Sinew's own values; a plugin's value has a kind of its own, such as styled_table.</summary>
+    private static bool IsPluginKind(string kind) => kind is not ("chart" or "sparkline" or "picture" or "table" or "report" or "text");
+
+    /// <summary>Called on the worker thread, before the text of the value goes to the output.</summary>
+    private void OnShown(SinewShown shown)
+    {
+        _shown.Add(shown);
+        // A PNG comes as a kitty picture. For an SVG the text only describes it, so the writer puts the drawing there.
+        if (shown.Kind == "picture" && !shown.Text.Contains('\u001b', StringComparison.Ordinal) && DrawSvg(shown) is { } png)
+        {
+            _output.Expect(shown.Text, png);
+        }
+    }
+
+    private static byte[]? DrawSvg(SinewShown picture)
+        => picture.Render(ShownFormat.Svg) is { } svg ? Previews.SvgFile.ToPng(svg) : null;
+
+    /// <summary>The page of the last report or plugin value among <paramref name="shown"/>.</summary>
+    private static string? PageOf(IEnumerable<SinewShown> shown)
+        => shown.LastOrDefault(s => s.Kind == "report" || IsPluginKind(s.Kind))?.Render(ShownFormat.Html) is { } page
+            ? System.Text.Encoding.UTF8.GetString(page)
+            : null;
 
     /// <summary>The text a run prints, as it prints it. Raised on the worker thread.</summary>
     public event Action<string>? OutputWritten;
@@ -256,6 +283,7 @@ internal sealed partial class SessionHost : IDisposable
         };
 
         _output.Start();
+        _shown.Clear();
         SinewResult result;
         try
         {
@@ -265,41 +293,36 @@ internal sealed partial class SessionHost : IDisposable
         catch (OperationCanceledException)
         {
             var (stopped, stoppedPictures) = _output.Stop();
-            return Outcome(stopped, null, CancelledMessage) with { Cancelled = true, Pictures = stoppedPictures };
+            return Outcome(stopped, null, CancelledMessage) with { Cancelled = true, Pictures = stoppedPictures, ShownPage = PageOf(_shown) };
         }
 
         var (printed, pictures) = _output.Stop();
         if (!result.Success)
         {
-            return Outcome(printed, null, result.Error!.Formatted) with { Pictures = pictures };
+            return Outcome(printed, null, result.Error!.Formatted) with { Pictures = pictures, ShownPage = PageOf(_shown) };
         }
 
+        // The engine draws the run's own value as show does, so the last thing drawn is that value and not a show.
+        var own = result.Display is { } drawn && _shown.LastOrDefault() is { } last && last.Text == drawn ? last : null;
+        string? shownPage = PageOf(own is null ? _shown : _shown.SkipLast(1));
         if (result.AsTable() is { } table)
         {
-            return Outcome(printed, result.Display, null) with { Rows = table.Length, Columns = table.ColumnCount, Pictures = pictures };
+            return Outcome(printed, result.Display, null) with { Rows = table.Length, Columns = table.ColumnCount, Pictures = pictures, ShownPage = shownPage };
         }
 
         // Charts have a PNG and an HTML form, reports only HTML; Render says a value has no such form by throwing.
         byte[]? png = result.Display is null ? null : TryRender(result, OutputFormat.Png);
         string? html = result.Display is null ? null : TryRender(result, OutputFormat.Html) is { } bytes ? System.Text.Encoding.UTF8.GetString(bytes) : null;
-        bool plugin = false;
-        if (html is not null && png is null)
+        if (png is null && own?.Kind == "picture")
         {
-            // The .NET value of a plugin's value is its description, such as "<styled table from tables>".
-            plugin = result.Value is string described && PluginValue().IsMatch(described);
             // A picture a plugin drew as SVG: Plots shows it as the PNGs Sinew draws.
-            png = result.Value is string picture && picture.StartsWith("<picture ", StringComparison.Ordinal) && TryRender(result, OutputFormat.Svg) is { } svg
-                ? Previews.SvgFile.ToPng(svg)
-                : null;
+            png = DrawSvg(own);
         }
 
         // A chart's Display is its kitty picture, which only Plots can show; a report's holds one for each chart in it.
         string? display = png is not null ? ChartLine : result.Display is { } text ? KittyPictures.Extract(text, null) : null;
-        return Outcome(printed, display, null) with { Png = png, Html = html, Pictures = pictures, IsPluginValue = plugin };
+        return Outcome(printed, display, null) with { Png = png, Html = html, Pictures = pictures, IsPluginValue = own is not null && IsPluginKind(own.Kind), ShownPage = shownPage };
     }
-
-    [System.Text.RegularExpressions.GeneratedRegex(@"^<[^<>]+ from [^<>\s]+>$")]
-    private static partial System.Text.RegularExpressions.Regex PluginValue();
 
     private byte[]? TryRender(SinewResult result, OutputFormat format)
     {
@@ -322,6 +345,16 @@ internal sealed partial class SessionHost : IDisposable
         private readonly System.Text.StringBuilder _run = new();
         private readonly System.Text.StringBuilder _held = new();
         private readonly List<byte[]> _pictures = [];
+        private (string Text, byte[] Png)? _expected;
+
+        /// <summary>The next time <paramref name="text"/> is written, <paramref name="png"/> takes its place.</summary>
+        public void Expect(string text, byte[] png)
+        {
+            lock (_run)
+            {
+                _expected = (text, png);
+            }
+        }
 
         public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
 
@@ -332,6 +365,7 @@ internal sealed partial class SessionHost : IDisposable
                 _run.Clear();
                 _held.Clear();
                 _pictures.Clear();
+                _expected = null;
             }
         }
 
@@ -370,6 +404,13 @@ internal sealed partial class SessionHost : IDisposable
             var found = new List<byte[]>();
             lock (_run)
             {
+                if (_expected is { } expected && value.IndexOf(expected.Text, StringComparison.Ordinal) is >= 0 and var at)
+                {
+                    value = string.Concat(value.AsSpan(0, at), ChartLine, value.AsSpan(at + expected.Text.Length));
+                    found.Add(expected.Png);
+                    _expected = null;
+                }
+
                 _held.Append(value);
                 text = KittyPictures.Extract(_held.ToString(), found, out int held);
                 string keep = _held.ToString(_held.Length - held, held);

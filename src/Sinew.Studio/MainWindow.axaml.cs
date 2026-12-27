@@ -1643,7 +1643,13 @@ public sealed partial class MainWindow : Window, Agents.IAgentHost, Agents.IStud
             ShowTool("Plots");
         }
 
-        if (outcome.Html is not null)
+        // The run's own report or styled table wins over one it showed on the way; a chart's page does not.
+        if (outcome.ShownPage is not null && (outcome.Html is null || outcome.Png is not null))
+        {
+            ShowReportsPane();
+            _reports.Show(outcome.ShownPage);
+        }
+        else if (outcome.Html is not null)
         {
             if (outcome.Png is null)
             {

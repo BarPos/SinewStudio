@@ -242,4 +242,23 @@ public sealed class SessionHostTests : IDisposable
         Assert.DoesNotContain("kept", names);
         Assert.Contains("still", names);
     }
+
+    [Fact]
+    public async Task A_report_shown_on_the_way_is_the_runs_page()
+    {
+        using var session = new SessionHost();
+        const string report = "r = report \"Weekly\" do\n  text \"All good\"\nend\n";
+
+        var shown = await session.RunAsync(report + "show r\nx = 1", cancellationToken: TestContext.Current.CancellationToken);
+        var own = await session.RunAsync(report + "r", cancellationToken: TestContext.Current.CancellationToken);
+        var none = await session.RunAsync("show 1", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(shown.Success, shown.Error);
+        Assert.Contains("All good", shown.ShownPage);
+        Assert.Null(shown.Html);
+        // The value itself is not counted as shown.
+        Assert.Contains("All good", own.Html);
+        Assert.Null(own.ShownPage);
+        Assert.Null(none.ShownPage);
+    }
 }
