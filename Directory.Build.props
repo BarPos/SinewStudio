@@ -32,7 +32,7 @@
     Bump this one line to move Studio to a new Sinew.
   -->
   <PropertyGroup>
-    <SinewRelease>2026.12.22.19.58c4519</SinewRelease>
+    <SinewRelease>2026.12.27.22.370c0d5</SinewRelease>
     <SinewRuntimeVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(SinewRelease)', '\.[0-9a-f]+$', ''))</SinewRuntimeVersion>
   </PropertyGroup>
 

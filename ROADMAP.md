@@ -42,7 +42,7 @@ What Studio does with the charts, tables and documents plugins (Sinew 2026.12.22
 - [x] Notebooks rendered to PDF and Word through the documents plugin
 - [x] A new package is usable after a new session that Studio offers, and its README is in Help
 - [x] `show` of a styled table or a report puts its page in Reports, and a picture a plugin draws goes to Plots (engine: `SinewOptions.Shown`, BarPos/Sinew#53)
-- [x] Completion and hover for the functions of a package, and completion of package names after `use` (engine: `sinew lsp`, BarPos/Sinew#53)
+- [x] Completion and hover for the functions of a package, and completion of package names after `use` (engine: `sinew lsp`, BarPos/Sinew#53 and BarPos/Sinew#57)
 
 ## M4 checklist
 
